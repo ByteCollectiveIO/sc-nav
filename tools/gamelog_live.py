@@ -180,13 +180,17 @@ def norm_tag(tag):
 def resolve_clock(h, m, s, start, end):
     """Local HH:MM:SS -> the aware datetime on whichever day puts it in (or
     nearest to) [start, end]. A session that crosses midnight has two
-    candidate days; the log span picks the right one."""
-    tz = datetime.now().astimezone().tzinfo
-    lo, hi = start.astimezone(tz), end.astimezone(tz)
+    candidate days; the log span picks the right one.
+
+    Each candidate takes the UTC offset in force on ITS day, not today's: a
+    log from the other side of a daylight-saving change (an October session
+    read in November) otherwise lands an hour out, while `hms` shows that
+    same log's times in the old offset."""
+    lo, hi = start.astimezone(), end.astimezone()
     best = None
     day = lo.date() - timedelta(days=1)
     while day <= hi.date() + timedelta(days=1):
-        cand = datetime(day.year, day.month, day.day, h, m, s, tzinfo=tz)
+        cand = datetime(day.year, day.month, day.day, h, m, s).astimezone()
         dist = max((lo - cand).total_seconds(), (cand - hi).total_seconds(), 0)
         if best is None or dist < best[0]:
             best = (dist, cand)
