@@ -26,6 +26,19 @@ Game.log then says `<GameTelemetry> Local services server is running on
 127.0.0.1:2942`. PTU 5.0 builds from CL 13273298 (2026-11-24; still so on
 13284307) read those keys and then log `<GRPC Server> No services configured`:
 the client does not start telemetry at all, and no setting brings it back. The stream only produces frames once your character spawns.
+UNTESTED on those builds: GameGlass's reference (below) gives a different pair
+for 5.0 and later, without the two grpc.client.server.* keys:
+                      server.game.telemetry.enabled = 1
+                      server.game.telemetry.debug.displayinfo = 1
+`displayinfo` is the key we never tried; retest with exactly that pair before
+trusting "no setting brings it back".
+
+Source: https://gameglass.gg/games/star-citizen/data (read 2026-11-29) is a
+field reference for this same stream: 152 fields + 25 Game.log lines, no patch
+number, "fields may change". It lists no coordinates either (location = id +
+display name), and marks location hierarchy/jurisdiction/armistice, quantum
+state/destination/ETA/remaining distance, tracked contract and crimeStat as
+PTU only. A hint list, not evidence: nothing in it is recorded by us.
 
 Usage (on the gaming PC):
     python tools/telemetry_capture.py [--game-log PATH] [--exe PATH] [--port N]
