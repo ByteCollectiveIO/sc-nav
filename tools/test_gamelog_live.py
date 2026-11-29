@@ -152,13 +152,24 @@ class ProfilerTest(unittest.TestCase):
 
 class ClockTest(unittest.TestCase):
     def test_midnight_crossing_picks_the_day_inside_the_span(self):
-        tz = datetime.now().astimezone().tzinfo
-        start = datetime(2026, 10, 15, 23, 50, tzinfo=tz)
+        # Naive -> .astimezone() gives each date the offset in force THAT day,
+        # so this holds whichever side of a daylight-saving change it runs on.
+        start = datetime(2026, 10, 15, 23, 50).astimezone()
         end = start + timedelta(minutes=40)        # 00:30 next day
         got = gl.resolve_clock(0, 10, 0, start, end)
-        self.assertEqual(got, datetime(2026, 10, 16, 0, 10, tzinfo=tz).astimezone(timezone.utc))
+        self.assertEqual(got, datetime(2026, 10, 16, 0, 10).astimezone(timezone.utc))
         got = gl.resolve_clock(23, 55, 0, start, end)
-        self.assertEqual(got, datetime(2026, 10, 15, 23, 55, tzinfo=tz).astimezone(timezone.utc))
+        self.assertEqual(got, datetime(2026, 10, 15, 23, 55).astimezone(timezone.utc))
+
+    def test_a_log_from_another_season_uses_that_seasons_offset(self):
+        # The same wall-clock time resolved inside a January span and a July
+        # span must each round-trip through local time. With today's offset
+        # applied to both, one of them is an hour out wherever DST exists.
+        for month in (1, 7):
+            start = datetime(2026, month, 10, 20, 0).astimezone()
+            got = gl.resolve_clock(20, 30, 0, start, start + timedelta(hours=1))
+            self.assertEqual(got.astimezone().strftime("%m-%d %H:%M"), f"{month:02d}-10 20:30")
+            self.assertEqual(got - start, timedelta(minutes=30))
 
     def test_parse_clock(self):
         self.assertEqual(gl.parse_clock("19:16 scanned taranite"), (19, 16, 0, "scanned taranite"))
