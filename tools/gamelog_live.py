@@ -23,6 +23,9 @@ While it runs:
     /showlocation (game)  recorded by itself: the tool watches the clipboard, so every
                           result becomes a marker and a line in `session-<utc>-fixes.jsonl`
                           (UTC time + x/y/z). The game never writes these to Game.log.
+                          Each fix also records how far the PC clock is from internet
+                          time (`clock_offset_s`, and `unix_true` = corrected); turn
+                          that off with --no-clock-check.
     r + Enter             write the report now
     q + Enter / Ctrl+C    write the report and quit
 
@@ -41,7 +44,8 @@ On the first run the baseline is seeded from the game's own `logbackups/`.
 
 Reports scrub the player's handle/account id/geid and IPs (gamelog_spike's
 scrubber), and chat lines are never sampled. Times are shown in local time.
-Read-only: this opens a file the game writes and nothing else.
+Read-only: this opens a file the game writes and nothing else. The one thing it
+sends is an empty time request (SNTP) per fix, for the clock check.
 """
 
 from __future__ import annotations
@@ -653,6 +657,72 @@ def start_clipboard(on_fix, stop, out=print):
     return True
 
 
+NTP_SERVERS = ("time.windows.com", "pool.ntp.org")
+NTP_EPOCH = 2208988800      # seconds from 1900-01-01 (NTP) to 1970-01-01 (unix)
+
+
+def ntp_offset(reply, t_sent, t_received):
+    """An SNTP reply + our own clock at send/receive (unix seconds) ->
+    (offset_s, delay_s), or None for a reply that can't be used. Add offset_s
+    to this PC's clock to get true time. Only the difference between the two
+    local times matters to delay, and network delay cancels out of the offset
+    when the trip is symmetric, so the offset is good to about delay / 2."""
+    if len(reply) < 48 or reply[0] & 0x07 != 4 or reply[1] == 0:   # not a server / kiss-of-death
+        return None
+
+    def stamp(at):
+        whole = int.from_bytes(reply[at:at + 4], "big")
+        frac = int.from_bytes(reply[at + 4:at + 8], "big")
+        return whole - NTP_EPOCH + frac / 2 ** 32
+
+    server_in, server_out = stamp(32), stamp(40)
+    if server_out <= 0:
+        return None
+    offset = ((server_in - t_sent) + (server_out - t_received)) / 2
+    delay = (t_received - t_sent) - (server_out - server_in)
+    return offset, max(delay, 0.0)
+
+
+def query_clock_offset(servers=NTP_SERVERS, timeout_s=1.0):
+    """How far this PC's clock is from internet time, right now: a dict of
+    clock_offset_s / clock_delay_s / clock_source, or None when no server
+    answers. Sends a bare 48-byte SNTP request and nothing else.
+
+    Why: a /showlocation fix is stamped with the PC clock, and a planet's
+    surface moves ~0.7 km/s. The 2026-11-28/29 Nyx I rotation readings agreed
+    to ~0.1 s inside a session and disagreed by ~1.5 s between sessions, on a
+    PC whose clock was 0.47 s out half an hour after a sync."""
+    import socket
+
+    for server in servers:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.settimeout(timeout_s)
+                t_sent = time.time()
+                sock.sendto(b"\x1b" + 47 * b"\0", (server, 123))
+                reply, _addr = sock.recvfrom(512)
+                t_received = time.time()
+        except OSError:
+            continue
+        got = ntp_offset(reply, t_sent, t_received)
+        if got:
+            return {"clock_offset_s": round(got[0], 4), "clock_delay_s": round(got[1], 4),
+                    "clock_source": server}
+    return None
+
+
+def fix_record(t, coords, clock=None):
+    """One line of the fixes file. `t`/`unix` stay the raw PC clock; when the
+    offset is known, `unix_true` is the corrected time to do sums with."""
+    rec = {"t": t.isoformat(timespec="milliseconds"), "unix": round(t.timestamp(), 3), **coords}
+    if clock:
+        rec.update(clock)
+        rec["unix_true"] = round(t.timestamp() + clock["clock_offset_s"], 3)
+    else:
+        rec["clock_offset_s"] = None       # asked, no answer: the time is uncorrected
+    return rec
+
+
 def beep():
     try:
         import winsound
@@ -688,6 +758,9 @@ def main(argv=None):
                     help="skip what's already in the log (default: read the session so far)")
     ap.add_argument("--clipboard", action=argparse.BooleanOptionalAction, default=True,
                     help="record every /showlocation result from the clipboard (default on)")
+    ap.add_argument("--clock-check", action=argparse.BooleanOptionalAction, default=True,
+                    help="ask an internet time server how far off this PC's clock is at every "
+                         "fix, and record it (default on; the only thing this tool sends)")
     ap.add_argument("--once", action="store_true",
                     help="process the log as it stands, write the report, exit")
     ap.add_argument("--notes", type=Path,
@@ -744,16 +817,24 @@ def main(argv=None):
     def on_fix(coords, raw):
         # Written at once, in full precision: the report scrubs long numbers
         # and is only rewritten once a minute.
-        t = datetime.now(timezone.utc)
+        t = datetime.now(timezone.utc)      # before the clock check, which takes a moment
+        clock = query_clock_offset() if args.clock_check else None
         with fixes_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"t": t.isoformat(timespec="milliseconds"),
-                                 "unix": round(t.timestamp(), 3), **coords}) + "\n")
-        prof.add_marker(t, "showlocation x:{x:.3f} y:{y:.3f} z:{z:.3f}".format(**coords))
+            fh.write(json.dumps(fix_record(t, coords, clock)) + "\n")
+        prof.add_marker(t, "showlocation x:{x:.3f} y:{y:.3f} z:{z:.3f}".format(**coords)
+                        + (" (PC clock {:+.3f}s)".format(clock["clock_offset_s"]) if clock
+                           else " (PC clock unchecked)"))
         beep()
         beep()
 
     if args.clipboard and start_clipboard(on_fix, quit_evt):
         print(f"fixes:  {fixes_path}")
+        if args.clock_check:
+            clock = query_clock_offset()
+            print("clock:  PC is {clock_offset_s:+.3f}s from {clock_source} (±{half:.3f}s); "
+                  "checked again at every fix".format(half=clock["clock_delay_s"] / 2, **clock)
+                  if clock else
+                  "clock:  no time server answered; fixes will carry the uncorrected PC time")
 
     def console():
         for line in sys.stdin:

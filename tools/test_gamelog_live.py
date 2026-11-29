@@ -238,6 +238,43 @@ class ClipboardTest(unittest.TestCase):
         self.assertEqual(got, [(1.5, fix), (1.5, fix)])
 
 
+class ClockOffsetTest(unittest.TestCase):
+    @staticmethod
+    def reply(server_in, server_out, mode=4, stratum=2):
+        def stamp(unix):
+            return (int(unix) + gl.NTP_EPOCH).to_bytes(4, "big") + \
+                int((unix % 1) * 2 ** 32).to_bytes(4, "big")
+        return (bytes([0x18 | mode, stratum]) + bytes(30)
+                + stamp(server_in) + stamp(server_out))
+
+    def test_offset_and_delay(self):
+        # PC clock 0.5 s slow, 40 ms each way, server takes 10 ms to answer.
+        sent = 1000.0
+        got = gl.ntp_offset(self.reply(sent + 0.54, sent + 0.55), sent, sent + 0.09)
+        self.assertAlmostEqual(got[0], 0.5, places=6)
+        self.assertAlmostEqual(got[1], 0.08, places=6)
+
+    def test_unusable_replies(self):
+        self.assertIsNone(gl.ntp_offset(b"\x1c\x02", 0, 0))                     # short
+        self.assertIsNone(gl.ntp_offset(self.reply(5, 5, mode=3), 0, 0))        # not a server
+        self.assertIsNone(gl.ntp_offset(self.reply(5, 5, stratum=0), 0, 0))     # kiss-of-death
+
+    def test_fix_record_keeps_the_raw_time_and_adds_the_true_one(self):
+        t = datetime(2026, 11, 29, 16, 6, 14, 680000, tzinfo=timezone.utc)
+        coords = {"x": 1.0, "y": 2.0, "z": 3.0}
+        rec = gl.fix_record(t, coords, {"clock_offset_s": 0.4716, "clock_delay_s": 0.03,
+                                        "clock_source": "s"})
+        self.assertEqual(rec["unix"], round(t.timestamp(), 3))
+        self.assertAlmostEqual(rec["unix_true"] - rec["unix"], 0.472, places=3)
+        self.assertEqual((rec["x"], rec["clock_source"]), (1.0, "s"))
+        bare = gl.fix_record(t, coords)
+        self.assertIsNone(bare["clock_offset_s"])
+        self.assertNotIn("unix_true", bare)
+
+    def test_no_server_is_none_not_an_error(self):
+        self.assertIsNone(gl.query_clock_offset(servers=("invalid.invalid",), timeout_s=0.2))
+
+
 class EdgeTest(unittest.TestCase):
     def test_one_press_per_down_stroke(self):
         e = gl.EdgeDetector()

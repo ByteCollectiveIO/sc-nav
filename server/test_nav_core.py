@@ -3,6 +3,7 @@
 Run: python3 test_nav_core.py
 """
 
+import dataclasses
 import json
 import math
 import time
@@ -8943,6 +8944,38 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
             self.assertLess(math.dist(got, local[0]), 0.5, got)
         span_km = math.dist(self.STATIONARY[0][1:], self.STATIONARY[-1][1:]) / 1000.0
         self.assertGreater(span_km, 800)       # the readings really did move
+
+    # (unix time, x, y, z): one parked ship, read from the cockpit across two
+    # bed logouts and a third (2026-11-28 18:38 UTC to 2026-11-29 18:48 UTC).
+    # z holds to 5 m and the distance from the spin axis to 0.7 m, so the ship
+    # never moved: everything else is the planet turning 9.7 times. The first
+    # five are shard ptu_use1b_13284307_070 and the last is _060, which lands
+    # 0.5 km from the 070 readings of that morning: the rotation phase is the
+    # same on every shard (per-shard phase would put it anywhere on a 6,270 km
+    # circle). Only the last is corrected for the PC clock (+0.039 s).
+    PARKED = [
+        (1795891111.953, 6468736057.43836, -3795221161.769263, -69425.137692),
+        (1795908566.962, 6468537659.475676, -3795020811.489474, -69426.000327),
+        (1795968374.68, 6469026890.697721, -3793477111.726416, -69426.551723),
+        (1795969020.786, 6468642158.732418, -3793710600.811037, -69429.77041),
+        (1795969654.306, 6468402038.765065, -3794081053.40731, -69430.249335),
+        (1795978109.133, 6468566413.705564, -3793793249.900956, -69430.334794),
+    ]
+
+    def test_a_parked_ship_stays_put_over_a_day(self):
+        # The long baseline pins the period: the 070 readings fit 8,928.06 s (2.48002 h),
+        # so the round 2.48 h holds. The readings scatter up to ~1.5 s against
+        # each other (more than the ~0.3 s clipboard clock; cause unknown),
+        # which is 1.1 km of surface, hence 1.5 km. The first two readings
+        # alone say 2.48023 h, which the next morning's put 3.7 km out: don't
+        # refine the period from one pair.
+        local = [nav_core.global_to_local_km(self.c, f[1:], f[0]) for f in self.PARKED]
+        for got in local[1:]:
+            self.assertLess(math.dist(got, local[0]), 1.5, got)
+        for wrong in (2.4798, 2.4802):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.PARKED]
+            self.assertGreater(math.dist(far[-1], far[0]), 3.0, wrong)
 
 
 if __name__ == "__main__":
