@@ -74,6 +74,17 @@ and click `Start`. You're on, and run 1 is going.
   they still send or get. **Payments** is one list for the whole session:
   pay anyone at any point with **Mark sent**, and the recipient confirms.
   Later sales only add what's new. A mistake is voided (✕), never erased.
+- **Proof:** after you mark a payment sent, **Attach screenshot** adds a
+  screenshot of the in-game transfer. It shows as **paid · screenshot**
+  until the recipient confirms (**✓ received** is the stronger proof). Only
+  the session's crew and admins can open it.
+- **Close session** once it has ended makes the record final and posts a
+  receipt to the Ops Discord channel: each person's earnings and how much
+  is confirmed, screenshotted or still owed. Payments can still be marked
+  after closing; **Reopen…** (with a reason) fixes a sale or the timeline.
+- Admins can turn on **Remind recipients to confirm** (Settings → Apps):
+  a day after a payment is marked sent and still unconfirmed, its
+  recipient gets one ping asking if it arrived.
 - **Timeline** shows everyone's stretches against the runs. Tap a stretch
   to fix its times or delete it, or **+** to add one somebody forgot to
   tap. It works after the session ends too, and every change is logged.

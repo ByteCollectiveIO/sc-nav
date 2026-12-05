@@ -1106,6 +1106,10 @@ def init(db_path) -> None:
         # payment (critique 2026-09-27: copying the full amount invited a
         # double send).
         _ensure_column("op_transfers", "disputed_arrived", "INTEGER")
+        # #51 slice 4: one screenshot per payment (an intel_files row) and the
+        # one "did it arrive?" nudge.
+        _ensure_column("op_transfers", "proof_file_id", "INTEGER")
+        _ensure_column("op_transfers", "nudged_at", "TEXT")
         # Repeat runs (#51): a run's parent session, and when it was marked
         # sold (No take = sold with nothing in; slice 2 adds sales).
         _ensure_column("operations", "session_id", "INTEGER")
@@ -3375,6 +3379,39 @@ def list_op_transfers(op_id: int) -> list[dict]:
         rows = _conn.execute("SELECT * FROM op_transfers WHERE op_id=? ORDER BY batch, id",
                              (op_id,)).fetchall()
     return [dict(r) for r in rows]
+
+
+def set_op_transfer_proof(tid: int, file_id: int | None) -> bool:
+    with _lock, _conn:
+        cur = _conn.execute("UPDATE op_transfers SET proof_file_id=? WHERE id=? AND received_at IS NULL",
+                            (file_id, tid))
+    return cur.rowcount > 0
+
+
+def op_proof_transfers(file_id: int) -> list[dict]:
+    """The payments showing a stored image (to decide who may see it)."""
+    with _lock:
+        return [dict(r) for r in _conn.execute(
+            "SELECT * FROM op_transfers WHERE proof_file_id=?", (file_id,))]
+
+
+def session_nudges_due(sent_before: str) -> list[dict]:
+    """Session payments marked sent before `sent_before`, still unconfirmed,
+    undisputed and never nudged (#51 §4.7)."""
+    with _lock:
+        return [dict(r) for r in _conn.execute(
+            "SELECT t.* FROM op_transfers t JOIN operations o ON o.id = t.op_id "
+            "WHERE o.kind = 'session' AND t.sent_at IS NOT NULL AND t.sent_at < ? "
+            "AND t.received_at IS NULL AND t.disputed_at IS NULL AND t.nudged_at IS NULL",
+            (sent_before,))]
+
+
+def claim_op_transfer_nudge(tid: int, at: str) -> bool:
+    """Stamp the one nudge; only the caller that stamps it sends it."""
+    with _lock, _conn:
+        cur = _conn.execute("UPDATE op_transfers SET nudged_at=? WHERE id=? AND nudged_at IS NULL",
+                            (at, tid))
+    return cur.rowcount > 0
 
 
 def get_op_transfer(tid: int) -> dict | None:
@@ -5825,7 +5862,9 @@ def intel_files_take_orphans(before_iso: str) -> list[dict]:
     with _lock, _conn:
         rows = [dict(r) for r in _conn.execute(
             "SELECT * FROM intel_files f WHERE created_at < ? "
-            "AND NOT EXISTS (SELECT 1 FROM intel_file_refs r WHERE r.file_id = f.id)", (before_iso,))]
+            "AND NOT EXISTS (SELECT 1 FROM intel_file_refs r WHERE r.file_id = f.id) "
+            # A payment screenshot (#51) keeps its image too.
+            "AND NOT EXISTS (SELECT 1 FROM op_transfers t WHERE t.proof_file_id = f.id)", (before_iso,))]
         _conn.executemany("DELETE FROM intel_files WHERE id=?", [(r["id"],) for r in rows])
     return rows
 

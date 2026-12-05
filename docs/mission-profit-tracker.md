@@ -1,6 +1,6 @@
 # Repeat runs: a light profit tracker on top of Ops — design (open questions)
 
-Status: 🚧 **slices 1–3 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
+Status: 🚧 **slices 1–4 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
 equal split, no leadership cut, org members only, loot sold after the run,
 payouts both during and at the end. A short round 2 of questions is in §9.1.
 Backlog #51. Builds on [event-operations.md](event-operations.md) (Ops); read
@@ -533,6 +533,36 @@ Slice 3 (timeline + loose ends):
 - Errors that quote times are built in the browser (local time); the
   server's 409 doesn't quote times, since its clock is UTC.
 
+Slice 4 (proof + receipts):
+
+- **Screenshot:** `POST /session/transfers/{tid}/proof` (multipart, ≤ 15 MB
+  in) by the payer or a manager, on a payment marked sent and not yet
+  confirmed; replacing is the same call. `intel_files.reencode` (sniff, pixel
+  cap, WebP, metadata stripped) → the Intelligence file store via
+  `_store_image` (dedup, image quota, 1 GB disk floor) →
+  `op_transfers.proof_file_id`. Served by `GET` on the same path to the
+  session's crew, its managers and admins only (`proof_url` is null for
+  anyone else), never through `/api/intel/files`. The intel sweep keeps
+  any file a payment uses. Rate bucket `proof`.
+- **Labels:** `level` on each payment view = `confirmed` (received) ·
+  `attested` (sent + screenshot, "paid · screenshot") · null. Confirmed
+  outranks Attested; a confirmed payment's screenshot is frozen.
+- **Close session** (`/session/close`, settle → closed): no more sales,
+  voids or timeline edits; payments can still be marked and screenshots
+  attached. **Reopen** (`/session/reopen`, reason required) → settle; posts
+  the same "record reopened" note as Ops. Both log as `phase`.
+- **Receipt** (`_session_receipt_embed`) on close, to the `ops` category
+  (else `events`): runs (sold / part sold / no take), sold / expenses /
+  split, then per person earned + received ✓ / paid · screenshot / sent,
+  unconfirmed / still to send / sends, and how many payments are still
+  open. No pings. A re-close after a reopen posts "Receipt updated". Built
+  as a plain embed, not a customizable template (like the reopen note).
+- **Confirm nudge:** setting `ops_confirm_nudge` (Settings → Apps, Ops
+  payout defaults; off by default). `_session_confirm_nudges` on the minute
+  sweep: a session payment sent ≥ 24 h ago, unconfirmed and undisputed,
+  pings its recipient once (`nudged_at` claim; `_mentions` honors the
+  ping opt-out). Sessions only; Ops payments aren't nudged.
+
 ## 7. Settled calls this design inherits (don't undo)
 
 - Received counts; Sent alone never closes a payment.
@@ -555,7 +585,7 @@ Slice 3 (timeline + loose ends):
 3. ✅ **Timeline + loose ends** (built 2026-12-05; self check-in still waits on R6). Timeline view with stint editing, forgotten
    check-outs, idle auto-close, "still on?" markers, self check-in (if R6
    says yes).
-4. **Proof + receipts.** Screenshot attachment on a payment, Attested vs
+4. ✅ **Proof + receipts** (built 2026-12-05). Screenshot attachment on a payment, Attested vs
    Confirmed labels, Discord receipt on session close, optional confirm
    nudge.
 5. **Cash-out for unsold runs.** Only if R4 says they pay people for runs
