@@ -18755,3 +18755,113 @@ class RepeatRunsProofApiTests(_RepeatRunsHarness):
             notify.send, notify.is_configured = orig_send, orig_cfg
             db.set_setting("ops_confirm_nudge", "0")
         self.assertEqual(sent, [("ops", "<@2>", ["2"])])
+
+
+class RepeatRunsLootApiTests(_RepeatRunsHarness):
+    """docs/mission-profit-tracker.md §4.9.1: the loot log during a run, and
+    selling from it."""
+
+    def _loot(self, sid, code=200, **kw):
+        r = self.client.post(f"/api/ops/{sid}/session/loot", json=kw)
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def _sale(self, sid, code=200, **kw):
+        r = self.client.post(f"/api/ops/{sid}/session/sales", json=kw)
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def _two_runs_with_loot(self):
+        """Kestrel + Vex on run 1 (32 + 4 SCU), Kestrel + Vex + Rook on run 2
+        (14 SCU + 6 crates)."""
+        v = self._start()
+        sid = v["id"]
+        self.now += 60
+        self._tap(sid, "on", discord_id="2")
+        crew = {c["name"]: c["roster_id"] for c in self.client.get(f"/api/ops/{sid}").json()["crew"]}
+        self._loot(sid, item="Gold", qty=32, unit="scu", roster_id=crew["Kestrel"])
+        self._loot(sid, item="Quantainium", qty=4, unit="scu", roster_id=crew["Vex"], note="Vex's Cutty")
+        self.now += 900
+        self.client.post(f"/api/ops/{sid}/session/run-done")
+        self._tap(sid, "on", discord_id="3")
+        self._loot(sid, item="Gold", qty=14, unit="scu", roster_id=crew["Kestrel"])
+        self._loot(sid, item="Weapon crates", qty=6, unit="pcs")
+        self.now += 900
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        return sid, v
+
+    def _lines(self, v, n):
+        return v["runs"][n - 1]["loot"]
+
+    def test_loot_goes_on_the_current_run_and_crew_see_it_read_only(self):
+        sid, v = self._two_runs_with_loot()
+        self.assertEqual([(x["item"], x["qty"], x["unit"], x["holder_name"]) for x in self._lines(v, 1)],
+                         [("Gold", 32, "scu", "Kestrel"), ("Quantainium", 4, "scu", "Vex")])
+        self.assertEqual([x["item"] for x in self._lines(v, 2)], ["Gold", "Weapon crates"])
+        self.assertIn("logged 32 SCU Gold on run #1", [e["text"] for e in v["log"]])
+        self._as("2")
+        v = self.client.get(f"/api/ops/{sid}").json()
+        self.assertEqual(len(self._lines(v, 1)), 2)
+        self.assertFalse(any(x["can_edit"] for x in self._lines(v, 1)))
+        self._loot(sid, 403, item="Gold", qty=1)
+
+    def test_selling_loot_splits_by_what_each_run_carried(self):
+        sid, v = self._two_runs_with_loot()
+        gold1, quant = [x["id"] for x in self._lines(v, 1)]
+        gold2, crates = [x["id"] for x in self._lines(v, 2)]
+        k = self._person(v, "Kestrel")["roster_id"]
+        # All SCU: 36 SCU from run 1, 14 from run 2 → 1,044,000 / 406,000.
+        v = self._sale(sid, kind="income", amount=1_450_000, roster_id=k,
+                       loot=[gold1, quant, gold2], split="carried")
+        self.assertEqual((v["runs"][0]["pot"], v["runs"][1]["pot"]), (1_044_000, 406_000))
+        sale = next(e for e in v["money"]["sales"] if e["amount"] == 1_450_000)
+        self.assertEqual(sale["parts"], {"1": 1_044_000, "2": 406_000})
+        self.assertEqual(sale["loot"], ["32 SCU Gold", "4 SCU Quantainium", "14 SCU Gold"])
+        # Run 1 had only those lines: sold. Run 2 still has the crates: part sold.
+        self.assertEqual([r["state"] for r in v["runs"][:2]], ["sold", "part_sold"])
+        self.assertTrue(all(x["sold"] and not x["can_edit"] for x in self._lines(v, 1)))
+        # A sold line can't be sold again, edited or deleted.
+        self._sale(sid, 409, kind="income", amount=10, roster_id=k, loot=[gold1])
+        self.assertEqual(self.client.put(f"/api/ops/{sid}/session/loot/{gold1}",
+                                         json={"item": "Gold", "qty": 30}).status_code, 409)
+        self.assertEqual(self.client.delete(f"/api/ops/{sid}/session/loot/{gold1}").status_code, 409)
+        # Selling the crates finishes run 2.
+        v = self._sale(sid, kind="income", amount=60_000, roster_id=k, loot=[crates])
+        self.assertEqual(v["runs"][1]["state"], "sold")
+        # Voiding the first sale frees its lines again.
+        v = self.client.post(f"/api/ops/{sid}/session/sales/{sale['id']}/void", json={}).json()
+        self.assertFalse(any(x["sold"] for x in self._lines(v, 1)))
+        self.assertEqual(v["runs"][0]["state"], "unsold")
+
+    def test_mixed_units_split_evenly_and_part_sales_keep_lines_open(self):
+        sid, v = self._two_runs_with_loot()
+        gold1 = self._lines(v, 1)[0]["id"]
+        crates = self._lines(v, 2)[1]["id"]
+        k = self._person(v, "Kestrel")["roster_id"]
+        v = self._sale(sid, kind="income", amount=100_000, roster_id=k, loot=[gold1, crates],
+                       split="carried", closes=False)
+        self.assertEqual((v["runs"][0]["pot"], v["runs"][1]["pot"]), (50_000, 50_000))
+        self.assertFalse(self._lines(v, 1)[0]["sold"])                   # a part sale
+        self.assertEqual([r["state"] for r in v["runs"][:2]], ["part_sold", "part_sold"])
+
+    def test_edit_move_delete_and_no_take_guard(self):
+        sid, v = self._two_runs_with_loot()
+        r1, r2 = v["runs"][0]["id"], v["runs"][1]["id"]
+        crates = self._lines(v, 2)[1]["id"]
+        # "That was from run 1": move it.
+        r = self.client.put(f"/api/ops/{sid}/session/loot/{crates}",
+                            json={"item": "Weapon crates", "qty": 5, "unit": "pcs", "run_id": r1})
+        self.assertEqual(r.status_code, 200, r.text)
+        v = r.json()
+        self.assertEqual([x["item"] for x in self._lines(v, 1)][-1], "Weapon crates")
+        self.assertIn("changed loot 6 pieces Weapon crates → 5 pieces Weapon crates (run #1)",
+                      [e["text"] for e in v["log"]])
+        # No take on a run with loot is refused; with its loot gone, it's fine.
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/runs/{r2}/no-take",
+                                          json={}).status_code, 409)
+        gold2 = self._lines(v, 2)[0]["id"]
+        self.assertEqual(self.client.delete(f"/api/ops/{sid}/session/loot/{gold2}").status_code, 200)
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/runs/{r2}/no-take",
+                                          json={}).status_code, 200)
+        # Loot can't go on a No take run either.
+        self._loot(sid, 409, item="Gold", qty=1, run_id=r2)

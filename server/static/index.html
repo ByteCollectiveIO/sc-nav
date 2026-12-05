@@ -3231,6 +3231,22 @@
   .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
   .rs-note { font-size: 12px; margin-top: 10px; }
   .rs-end { display: flex; gap: 8px; margin-top: 14px; }
+  .rs-now { border: 1px solid var(--border); border-radius: 6px; padding: 4px 14px 10px; margin: 10px 0 14px; }
+  .rs-sub-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 4px; }
+  .rs-loot-list { list-style: none; margin: 0 0 6px; padding: 0; }
+  .rs-loot-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
+  .rs-loot-list li > span:first-child { flex: 1; }
+  .rs-loot-list li.sold b { color: var(--dim); font-weight: normal; }
+  .rs-loot-acts { display: inline-flex; gap: 2px; }
+  .rs-loot-form #rs-l-item { flex: 1 1 200px; min-width: 160px; }
+  .rs-loot-form #rs-l-qty { flex: 0 0 120px; min-width: 0; }
+  .rs-loot-form #rs-l-unit { flex: 0 0 auto; min-width: 0; }
+  .rs-loot-form #rs-l-who, .rs-loot-form #rs-l-run { flex: 0 1 auto; min-width: 0; }
+  .rs-loot-form .op-quick-row + .op-quick-row { margin-top: 6px; }
+  .rs-s-group { display: block; width: 100%; padding: 2px 0; }
+  .rs-s-group + .rs-s-group { border-top: 1px solid var(--border-soft); }
+  .rs-s-loot { display: flex; align-items: center; gap: 6px; padding: 2px 0 2px 26px; font-size: 13px; }
+  .rs-loot-form #rs-l-note { width: 100%; margin: 6px 0; }
   .rs-check { font-size: 11px; color: var(--warn); border: 1px dashed var(--warn); border-radius: 3px; padding: 0 4px; margin-left: 2px; }
   .rs-tl-scroll { overflow-x: auto; margin: 6px 0; }
   .rs-tl-grid { min-width: 520px; }
@@ -18518,6 +18534,7 @@ function onOpPing(id) {
 // the wire are epoch seconds; `op.now` is the server clock, so the run timer
 // and "Earlier…" agree with it. Money (sales, payments) is slice 2.
 let sessionClock = null, sessionSkew = 0;
+let sessionLootLast = {};          // per session: the last item/unit/holder logged (§4.9.1)
 
 function sessionStopClock() {
   clearInterval(sessionClock); sessionClock = null;
@@ -18568,9 +18585,17 @@ function sessionRunRow(r, op, manage) {
   const act = manage && (r.state === "unsold" || r.no_take)
     ? `<button type="button" class="ev-btn" data-rs-notake="${r.id}" data-undo="${r.no_take ? 1 : ""}">${r.no_take ? "Undo No take" : "No take"}</button>` : "";
   const tail = r.current ? `${r.shares} with a share so far` : `${r.shares} with a share`;
+  const loot = r.loot || [];
+  const sum = loot.length ? ` · ${loot.slice(0, 2).map(x => esc(sessionLootLabel(x))).join(", ")}` +
+    (loot.length > 2 ? ` +${loot.length - 2} more` : "") : "";
+  const addLoot = manage && op.phase !== "closed" && !r.no_take
+    ? `<button type="button" class="ev-btn sm" data-rs-lootadd="${r.id}">Log loot on #${r.n}</button>` : "";
   return `<details class="rs-run"><summary><span class="rs-run-n">#${r.n}</span>${state}` +
-    `<span class="muted">${esc(when)} · ${len} · ${tail}</span></summary>` +
-    `<div class="rs-run-body">${crew}${act ? `<div class="rs-run-acts">${act}<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span></div>` : ""}</div></details>`;
+    `<span class="muted">${esc(when)} · ${len} · ${tail}${sum}</span></summary>` +
+    `<div class="rs-run-body">${loot.length ? `<div class="rs-sub-h">Loot</div>${sessionLootList(loot)}` : ""}` +
+    `<div data-loot-box="${r.id}"></div>${crew}` +
+    (act || addLoot ? `<div class="rs-run-acts">${addLoot}${act}${act ? `<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span>` : ""}</div>` : "") +
+    `</div></details>`;
 }
 
 const OP_ATT_WORD = { present: "whole run", late: "joined late", left_early: "left early" };
@@ -18590,22 +18615,28 @@ function drawSession(op) {
       (op.ended_at ? ` · ended ${esc(sessHM(op.ended_at))}` : "") + `</div></div>` +
       (cur ? `<div class="rs-run-now">RUN ${cur.n} · <span id="rs-clock" data-since="${cur.started_at}"></span></div>`
            : `<div class="rs-run-now">${op.phase === "closed" ? "CLOSED" : "ENDED"}<span id="rs-clock" hidden></span></div>`) + `</div>` +
-    (live ? `<div class="ev-section-h">On the run (${on.length})</div>` +
-      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` : "") +
+    // THIS RUN first (§4.9.4): who's on, Log loot + Run done, what it's picked up.
+    (live && cur ? `<section class="rs-now" aria-label="This run"><div class="ev-section-h">Run ${cur.n} · on the run (${on.length})</div>` +
+      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` +
+      (manage ? `<div class="rs-acts"><button type="button" class="ev-btn" id="rs-loot">Log loot</button>` +
+        `<button type="button" class="ev-btn primary rs-done" id="rs-done">Run done</button>` +
+        `<span class="muted">Run done ends run ${cur.n} and starts the next with whoever is on.</span></div>` : "") +
+      `<div data-loot-box="${cur.id}"></div>` +
+      ((cur.loot || []).length ? `<div class="rs-sub-h">Loot this run</div>${sessionLootList(cur.loot)}`
+        : `<p class="muted rs-note">${manage ? "Nothing logged on this run yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged on this run yet."}</p>`) +
+      `</section>` : "") +
+    (live && !op.can_manage ? `<p class="muted rs-note">The leader checks people on and off and logs the loot. Your runs and shares show below.</p>` : "") +
     (off.length ? `<div class="ev-section-h">${live ? "Off · seen today" : "Crew"}</div><div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
     (manage ? `<div class="ev-field rs-add"><label for="rs-add">+ someone new</label>` +
       `<input id="rs-add" class="ti" autocomplete="off" placeholder="Type 2+ letters of an org member's name">` +
       `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
-    (manage ? `<div class="rs-acts"><button type="button" class="ev-btn primary rs-done" id="rs-done">Run done</button>` +
-      `<span class="muted">Ends run ${cur ? cur.n : ""} and starts the next with whoever is on.</span></div>` : "") +
-    (live && !op.can_manage ? `<p class="muted">The leader checks people on and off. Your runs and shares show below.</p>` : "") +
     `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
-    `<div class="ev-section-h">Runs</div>` +
-    op.runs.slice().reverse().map(r => sessionRunRow(r, op, op.can_manage)).join("") +
-    (!earlier.length ? `<p class="muted rs-note">Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>` : "") +
+    `<div class="ev-section-h">${live ? "Earlier runs" : "Runs"}</div>` +
+    (earlier.length ? earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")
+      : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
     `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it.</p>` +
-    sessionTimelineHtml(op) +
     sessionMoneyHtml(op) +
+    sessionTimelineHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
       (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
     (op.can_manage && op.phase === "settle" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn primary" id="rs-close">Close session</button>` +
@@ -18635,11 +18666,12 @@ function sessionMoneyHtml(op) {
     `<li class="${e.voided_at ? "void" : ""}"><span class="op-l-amt ${e.kind}">${e.kind === "expense" ? "−" : "+"}${esc(fmtAuec(e.amount))}</span>` +
     `<span>${e.kind === "expense" ? esc(e.category || "expense") + " paid by" : "sale held by"} <b>${esc(e.name)}</b> · ` +
     `run${e.runs.length > 1 ? "s" : ""} ${e.runs.map(n => (e.uneven ? `#${n} (${esc(fmtAuec(e.parts[n]))})` : `#${n}`)).join(", ")}` +
-    (e.kind === "income" ? (e.closes ? " · sold everything" : " · part of it") : "") +
+    ((e.loot || []).length ? ` · ${e.loot.map(esc).join(", ")}` : "") +
+    (e.kind === "income" ? (e.closes ? ((e.loot || []).length ? "" : " · sold everything") : " · part of it") : "") +
     (e.note ? ` — ${esc(e.note)}` : "") + ` <span class="muted">· by ${esc(e.entered_by_name)}</span>` +
     (e.voided_at ? ` <span class="op-reason">voided${e.void_reason ? ` — “${esc(e.void_reason)}”` : ""}</span>` : "") + `</span>` +
     (e.can_void ? `<button class="op-x" data-rs-void="${e.id}" title="Void (stays on the record)" aria-label="Void">✕</button>` : "") + `</li>`).join("") + `</ol>`
-    : `<p class="muted">No sales yet. When cargo sells, record it here and pick the runs it came from.</p>`;
+    : `<p class="muted rs-note">No sales yet. When cargo sells, record it here and tick the loot or runs it came from.</p>`;
   // Zero left only means "settled" once every payment to/from them is confirmed.
   const waiting = x => m.transfers.some(t => t.stored && !t.received_at && (t.to_roster === x.roster_id || t.from_roster === x.roster_id));
   const left = x => x.left > 0 ? `sends ${esc(fmtAuec(x.left))}`
@@ -18657,7 +18689,7 @@ function sessionMoneyHtml(op) {
   const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
     : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
       `<p class="ev-note">One list for the whole session. Pay anyone at any point: a marked payment stays put and the rest update as sales come in.</p>`;
-  return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Money</div>` +
+  return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Selling and paying</div>` +
     (T.income || T.expenses ? `<div class="op-pot"><span>Sold <b>${esc(fmtAuec(T.income))}</b></span>` +
       (T.expenses ? `<span>expenses ${esc(fmtAuec(T.expenses))} (paid back first)</span>` : "") +
       `<span>split so far <b>${esc(fmtAuec(T.pot + (m.held_expenses || 0) - (m.unplaced || 0)))}</b></span></div>` : "") +
@@ -18671,37 +18703,129 @@ function sessionMoneyHtml(op) {
 
 // The sale / expense form: amount, who holds it, the runs it covers (unsold and
 // part-sold ticked), "sells everything", and an optional uneven split per run.
+// LOOT LOG (#51 §4.9.1): what each run picked up, before it sells. No price.
+function sessionLootLabel(x) {
+  const q = Number.isInteger(x.qty) ? x.qty.toLocaleString() : String(x.qty);
+  return `${q} ${x.unit === "scu" ? "SCU" : (x.qty === 1 ? "piece" : "pieces")} ${x.item}`;
+}
+function sessionLootList(lines) {
+  return `<ul class="rs-loot-list">` + lines.map(x =>
+    `<li class="${x.sold ? "sold" : ""}"><span><b>${esc(sessionLootLabel(x))}</b>` +
+    (x.holder_name ? ` <span class="muted">· ${esc(x.holder_name)}'s ship</span>` : "") +
+    (x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : "") + `</span>` +
+    (x.sold ? `<span class="rs-state sold">sold</span>` : "") +
+    (x.can_edit ? `<span class="rs-loot-acts"><button type="button" class="op-x" data-rs-lootedit="${x.id}" title="Change or move to another run" aria-label="Edit ${esc(x.item)}">✎</button>` +
+      `<button type="button" class="op-x" data-rs-lootdel="${x.id}" title="Delete" aria-label="Delete ${esc(x.item)}">✕</button></span>` : "") +
+    `</li>`).join("") + `</ul>`;
+}
+
+function sessionLootForm(op, runId, line) {
+  const box = document.querySelector(`[data-loot-box="${runId}"]`);
+  if (!box) return;
+  document.querySelectorAll("[data-loot-box]").forEach(b => { if (b !== box) b.innerHTML = ""; });
+  const last = sessionLootLast[op.id] || {};
+  const me = op.money.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
+  const holder = line ? line.holder_roster : (last.holder ?? me ?? (lead && lead.roster_id));
+  const unit = line ? line.unit : (last.unit || "scu");
+  const items = [...new Set(op.runs.flatMap(r => (r.loot || []).map(x => x.item)))];
+  const runs = op.runs.filter(r => !r.no_take).slice().reverse();
+  box.innerHTML = `<div class="ev-form-card rs-sale rs-loot-form"><div class="ev-section-h">${line ? "Change loot" : "Log loot"}</div>` +
+    `<div class="op-quick-row">` +
+    `<input id="rs-l-qty" class="ti" type="number" min="0" step="any" placeholder="How much" aria-label="How much" value="${line ? line.qty : ""}">` +
+    `<select id="rs-l-unit" class="ti" aria-label="Unit"><option value="scu"${unit === "scu" ? " selected" : ""}>SCU</option><option value="pcs"${unit === "pcs" ? " selected" : ""}>pieces</option></select>` +
+    `<input id="rs-l-item" class="ti" maxlength="60" list="rs-l-items" placeholder="What, e.g. Gold" aria-label="What it is" value="${esc(line ? line.item : (last.item || ""))}">` +
+    `<datalist id="rs-l-items">${items.map(i => `<option value="${esc(i)}">`).join("")}</datalist></div>` +
+    `<div class="op-quick-row"><label class="rs-s-lab">in <select id="rs-l-who" class="ti" aria-label="Whose ship it's in"><option value="">nobody in particular</option>` +
+      op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === holder ? " selected" : ""}>${esc(c.name)}'s ship</option>`).join("") + `</select></label>` +
+    `<label class="rs-s-lab">from <select id="rs-l-run" class="ti" aria-label="Which run">` +
+      runs.map(r => `<option value="${r.id}"${r.id === runId ? " selected" : ""}>run #${r.n}${r.current ? " (this run)" : ""}</option>`).join("") + `</select></label></div>` +
+    `<input id="rs-l-note" class="ti" maxlength="120" placeholder="Note (optional)" aria-label="Note" value="${esc(line && line.note ? line.note : "")}">` +
+    `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-l-save">Save</button>` +
+    `<button type="button" class="ev-btn" id="rs-l-cancel">Cancel</button><span class="muted" id="rs-l-msg" role="status"></span></div></div>`;
+  // Logging the same cargo again takes one number: the item is remembered.
+  $("rs-l-qty").focus();
+  $("rs-l-cancel").onclick = () => { box.innerHTML = ""; };
+  $("rs-l-save").onclick = async () => {
+    const qty = Number($("rs-l-qty").value), item = $("rs-l-item").value.trim();
+    if (!(qty > 0)) { $("rs-l-msg").textContent = "How much? Give a number."; return; }
+    if (!item) { $("rs-l-msg").textContent = "Say what it is."; return; }
+    const who = $("rs-l-who").value;
+    const body = { item, qty, unit: $("rs-l-unit").value, roster_id: who ? Number(who) : null,
+                   run_id: Number($("rs-l-run").value), note: $("rs-l-note").value.trim() };
+    $("rs-l-save").disabled = true;
+    try {
+      const v = line ? await sessionPost(op, `/loot/${line.id}`, body, "PUT") : await sessionPost(op, "/loot", body);
+      sessionLootLast[op.id] = { item, unit: body.unit, holder: body.roster_id };
+      drawSession(v);
+    } catch (err) { $("rs-l-save").disabled = false; $("rs-l-msg").textContent = err.message; }
+  };
+}
+
 function sessionSaleForm(op, kind) {
   const box = $("rs-sale-box"), m = op.money, sale = kind === "income";
   const runs = op.runs.filter(r => !r.current && !r.no_take && r.shares).reverse();
   const me = m.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
   const who = op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === (me ?? (lead && lead.roster_id)) ? " selected" : ""}>${esc(c.name)}</option>`).join("");
   const word = { sold: "sold", part_sold: "part sold", unsold: "unsold" };
+  const open = r => (r.loot || []).filter(x => !x.sold);
+  // With loot logged, a sale is picked line by line (§4.9.1); runs with no
+  // loot can still be ticked as a whole.
+  const hasLoot = sale && runs.some(r => open(r).length);
   box.innerHTML = `<div class="ev-form-card rs-sale"><div class="ev-section-h">${sale ? "Record a sale" : "Record an expense"}</div>` +
     `<div class="op-quick-row"><input id="rs-s-amt" class="ti" type="number" min="1" max="100000000000" step="1" placeholder="aUEC" aria-label="Amount">` +
     `<label class="rs-s-lab">${sale ? "held by" : "paid by"} <select id="rs-s-who" class="ti" aria-label="${sale ? "Who holds the money" : "Who paid"}">${who}</select></label>` +
     (sale ? "" : `<select id="rs-s-cat" class="ti" aria-label="Expense kind">${m.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select>`) + `</div>` +
-    `<fieldset class="rs-s-runs"><legend>${sale ? "Cargo from runs" : "For runs"}</legend>` +
-    runs.map(r => `<label class="rs-s-run"><input type="checkbox" value="${r.id}"${r.state !== "sold" ? " checked" : ""}> #${r.n} ` +
+    `<fieldset class="rs-s-runs"><legend>${hasLoot ? "What sold" : sale ? "Cargo from runs" : "For runs"}</legend>` +
+    runs.map(r => `<div class="rs-s-group"><label class="rs-s-run"><input type="checkbox" value="${r.id}"${!hasLoot && r.state !== "sold" ? " checked" : ""}> #${r.n} ` +
       `<span class="muted">${r.shares} with a share · ${word[r.state] || r.state}</span>` +
-      `<input type="number" class="ti rs-s-part" data-run="${r.id}" min="1" step="1" placeholder="aUEC" aria-label="Amount for run ${r.n}" hidden></label>`).join("") + `</fieldset>` +
-    `<label class="op-rules-chk"><input type="checkbox" id="rs-s-uneven"> Split unevenly (one run carried more)</label>` +
-    (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> This sells everything from these runs</label>` : "") +
+      `<input type="number" class="ti rs-s-part" data-run="${r.id}" min="1" step="1" placeholder="aUEC" aria-label="Amount for run ${r.n}" hidden></label>` +
+      (hasLoot ? open(r).map(x => `<label class="rs-s-loot"><input type="checkbox" value="${x.id}" data-run="${r.id}" data-unit="${esc(x.unit)}" data-qty="${x.qty}"> ${esc(sessionLootLabel(x))}` +
+        (x.holder_name ? ` <span class="muted">· ${esc(x.holder_name)}'s ship</span>` : "") + `</label>`).join("") : "") + `</div>`).join("") + `</fieldset>` +
+    `<label class="rs-s-lab">Split <select id="rs-s-split" class="ti" aria-label="How to split it across runs">` +
+      (hasLoot ? `<option value="carried">by what each run carried</option>` : "") +
+      `<option value="even">evenly across the runs</option><option value="typed">type each run's part</option></select></label>` +
+    (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> <span id="rs-s-closes-l"></span></label>` : "") +
     `<input id="rs-s-note" class="ti" maxlength="200" placeholder="Note, e.g. sold at Ruin Station" aria-label="Note">` +
     `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-s-save">Save</button>` +
     `<button type="button" class="ev-btn" id="rs-s-cancel">Cancel</button>` +
     `<span class="muted" id="rs-s-hint"></span></div></div>`;
   box.hidden = false;
   const parts = () => [...box.querySelectorAll(".rs-s-part")];
+  const runBox = rid => box.querySelector(`.rs-s-run input[type=checkbox][value="${rid}"]`);
+  const lootTicked = () => [...box.querySelectorAll(".rs-s-loot input:checked")];
+  // What each ticked run carried, or null when the units differ.
+  const carried = () => {
+    const t = lootTicked();
+    if (!t.length || new Set(t.map(i => i.dataset.unit)).size !== 1) return null;
+    const w = {};
+    t.forEach(i => { w[i.dataset.run] = (w[i.dataset.run] || 0) + Number(i.dataset.qty); });
+    return w;
+  };
   const sync = () => {
-    const uneven = $("rs-s-uneven").checked;
-    $("rs-s-hint").textContent = uneven ? "Type each run's part; they must add up to the total."
+    const mode = $("rs-s-split").value, w = carried();
+    const picked = [...box.querySelectorAll(".rs-s-run input[type=checkbox]:checked")];
+    if (sale) $("rs-s-closes-l").textContent = lootTicked().length
+      ? "This sells everything ticked" : "This sells everything from these runs";
+    const unit = lootTicked()[0] ? (lootTicked()[0].dataset.unit === "scu" ? "SCU" : "pieces") : "";
+    $("rs-s-hint").textContent = mode === "typed" ? "Type each run's part; they must add up to the total."
+      : mode === "carried" ? (w ? (picked.length > 1 ? "By what each run carried: " + picked.map(c => `#${op.runs.find(r => r.id === Number(c.value)).n} ${w[c.value] || 0} ${unit}`).join(", ") + ", then equally among each run's crew."
+          : "Goes to the one run, then equally among its crew.")
+        : lootTicked().length ? "Those lines don't share a unit, so it's divided evenly across the runs." : "Tick the loot that sold.")
       : sale ? "Divided evenly across the runs, then equally among each run's crew."
       : "Comes off before the split once its runs sell; whoever paid it gets it back.";
-    parts().forEach(i => { i.hidden = !uneven || !box.querySelector(`.rs-s-run input[type=checkbox][value="${i.dataset.run}"]`).checked; });
+    parts().forEach(i => { i.hidden = mode !== "typed" || !runBox(i.dataset.run).checked; });
   };
-  box.querySelectorAll(".rs-s-run input[type=checkbox]").forEach(c => c.onchange = sync);
-  $("rs-s-uneven").onchange = sync;
+  box.querySelectorAll(".rs-s-loot input").forEach(c => c.onchange = () => {
+    // Ticking a line ticks its run; unticking a run's last line unticks it.
+    const any = box.querySelector(`.rs-s-loot input[data-run="${c.dataset.run}"]:checked`);
+    runBox(c.dataset.run).checked = !!any;
+    sync();
+  });
+  box.querySelectorAll(".rs-s-run input[type=checkbox]").forEach(c => c.onchange = () => {
+    if (!c.checked) box.querySelectorAll(`.rs-s-loot input[data-run="${c.value}"]`).forEach(i => { i.checked = false; });
+    sync();
+  });
+  $("rs-s-split").onchange = sync;
   sync();
   $("rs-s-cancel").onclick = () => { box.hidden = true; box.innerHTML = ""; };
   $("rs-s-amt").focus();
@@ -18709,12 +18833,14 @@ function sessionSaleForm(op, kind) {
     const amount = parseInt($("rs-s-amt").value, 10);
     if (!(amount > 0)) { opSay("Enter an amount in aUEC."); return; }
     const picked = [...box.querySelectorAll(".rs-s-run input[type=checkbox]:checked")].map(c => Number(c.value));
-    if (!picked.length) { opSay("Tick the runs it covers."); return; }
+    if (!picked.length) { opSay(hasLoot ? "Tick the loot or runs it covers." : "Tick the runs it covers."); return; }
+    const mode = $("rs-s-split").value;
     const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: picked,
+      loot: lootTicked().map(i => Number(i.value)), split: mode === "carried" ? "carried" : "even",
       note: $("rs-s-note").value.trim() };
     if (sale) body.closes = $("rs-s-closes").checked;
     else body.category = $("rs-s-cat").value;
-    if ($("rs-s-uneven").checked) {
+    if (mode === "typed") {
       body.parts = {};
       for (const rid of picked) {
         const v = parseInt(box.querySelector(`.rs-s-part[data-run="${rid}"]`).value, 10);
@@ -18764,6 +18890,20 @@ function bindSession(op) {
   root.querySelectorAll("[data-rs-notake]").forEach(b => b.onclick = async () => {
     try { drawSession(await sessionPost(op, `/runs/${b.dataset.rsNotake}/no-take`, { undo: !!b.dataset.undo })); }
     catch (err) { sessionFail(err); }
+  });
+  const cur = op.runs.find(r => r.current);
+  if ($("rs-loot") && cur) $("rs-loot").onclick = () => sessionLootForm(op, cur.id);
+  root.querySelectorAll("[data-rs-lootadd]").forEach(b => b.onclick = () => sessionLootForm(op, Number(b.dataset.rsLootadd)));
+  const lootById = id => { for (const r of op.runs) { const x = (r.loot || []).find(l => l.id === id); if (x) return [x, r]; } return []; };
+  root.querySelectorAll("[data-rs-lootedit]").forEach(b => b.onclick = () => {
+    const [x, r] = lootById(Number(b.dataset.rsLootedit));
+    if (x) sessionLootForm(op, r.id, x);
+  });
+  root.querySelectorAll("[data-rs-lootdel]").forEach(b => b.onclick = async () => {
+    const [x] = lootById(Number(b.dataset.rsLootdel));
+    if (!x || !(await confirmDialog(`${sessionLootLabel(x)} comes off the loot log. It's logged.`,
+        { title: "Delete this loot line?", confirmLabel: "Delete", danger: true }))) return;
+    try { drawSession(await sessionPost(op, `/loot/${x.id}`, null, "DELETE")); } catch (err) { sessionFail(err); }
   });
   if ($("rs-sale")) $("rs-sale").onclick = () => sessionSaleForm(op, "income");
   if ($("rs-expense")) $("rs-expense").onclick = () => sessionSaleForm(op, "expense");

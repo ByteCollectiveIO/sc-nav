@@ -11305,6 +11305,12 @@ def _op_log_text(e: dict) -> str:
             return (f"ended the session after {p['idle_h']} h with no activity{out}"
                     f" at its last activity, {_hhmm(p['at'])}")
         return "ended the session" + out
+    if k == "haul_add":           # repeat-runs loot log (#51); "loot_add" is Ops' loot rolls
+        return f"logged {p.get('label')} on run #{p.get('run')}"
+    if k == "haul_edit":
+        return f"changed loot {p.get('from')} → {p.get('to')} (run #{p.get('run')})"
+    if k == "haul_delete":
+        return f"deleted loot {p.get('label')}"
     if k == "proof":
         return (f"{'replaced the' if p.get('replaced') else 'attached a'} screenshot on "
                 f"{p.get('from')} → {p.get('to')} {_auec(p.get('amount') or 0)}")
@@ -11365,7 +11371,8 @@ def _op_log_text(e: dict) -> str:
         verb = "paid by" if p.get("kind") == "expense" else "held by"
         runs = (" for run" + ("s " if len(p["runs"]) > 1 else " ")
                 + ", ".join(f"#{n}" for n in p["runs"])) if p.get("runs") else ""
-        return (f"logged {_auec(p.get('amount'))} {what} {verb} {p.get('name')}{runs}"
+        loot = f" ({', '.join(p['loot'])})" if p.get("loot") else ""
+        return (f"logged {_auec(p.get('amount'))} {what} {verb} {p.get('name')}{runs}{loot}"
                 + (f" — {p['note']}" if p.get("note") else ""))
     if k == "ledger_void":
         return f"voided {_auec(p.get('amount'))} {p.get('kind')} ({p.get('name')})"
@@ -13113,11 +13120,26 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
     split = nav_core.session_split(crews, [
         {"id": e["id"], "kind": e["kind"], "amount": e["amount"], "holder": e["roster_id"],
          "covers": e.get("covers") or {}} for e in live])
+    loot = db.list_op_haul(sid)
+    sold_loot = _session_sold_loot(ledger)
+    edit_loot = manage and op["phase"] != "closed"
     for r in runs:
         cov = [e for e in live if r["id"] in (e.get("covers") or {}) and e["kind"] == "income"]
+        lines = [x for x in loot if x["run_id"] == r["id"]]
+        r["loot"] = [{"id": x["id"], "item": x["item"], "qty": x["qty"], "unit": x["unit"],
+                      "holder_roster": x["holder_roster"],
+                      "holder_name": names.get(x["holder_roster"]) if x["holder_roster"] else None,
+                      "note": x["note"], "sold": x["id"] in sold_loot,
+                      "can_edit": edit_loot and x["id"] not in sold_loot} for x in lines]
+        # With loot logged, a run is sold once every line is (or a sale that
+        # names no loot says it sells everything); without, as before.
+        plain_close = any(e["closes"] and not e["loot"] for e in cov)
+        all_sold = bool(lines) and all(x["id"] in sold_loot for x in lines)
+        closed = plain_close or all_sold if lines else any(e["closes"] for e in cov)
         r["state"] = ("going" if r["current"] else "no_take" if r["no_take"]
-                      else "sold" if any(e["closes"] for e in cov)
-                      else "part_sold" if cov else "unsold")
+                      else "sold" if closed
+                      else "part_sold" if cov or any(x["id"] in sold_loot for x in lines)
+                      else "unsold")
         r["pot"] = split["runs"].get(r["id"], {}).get("pot", 0)
         r["income"] = split["runs"].get(r["id"], {}).get("income", 0)
     balances = {p: row["balance"] for p, row in split["rows"].items()}
@@ -13127,11 +13149,24 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
                "left": left.get(p, 0), "is_me": p == me}
               for p, row in split["rows"].items()]
     people.sort(key=lambda x: (-x["share"], x["name"].casefold()))
+    loot_by_id = {x["id"]: x for x in loot}
+
+    def _covers_auec(e):
+        """Each run's part of an entry in aUEC (weights may be typed aUEC or
+        carried quantities), keyed by run number, rounded to sum exactly."""
+        from fractions import Fraction
+        cov = e.get("covers") or {}
+        tot = sum(cov.values()) or 1
+        parts = nav_core._round_exact({k: Fraction(str(v)) * e["amount"] / Fraction(str(tot))
+                                       for k, v in cov.items()})
+        return {str(by_n.get(k, 0)): v for k, v in parts.items()}
+
     sales = [{"id": e["id"], "kind": e["kind"], "amount": e["amount"],
               "roster_id": e["roster_id"], "name": names.get(e["roster_id"], "?"),
               "runs": sorted(by_n.get(k, 0) for k in (e.get("covers") or {})),
               "uneven": len(set((e.get("covers") or {}).values())) > 1,
-              "parts": {str(by_n.get(k, 0)): v for k, v in (e.get("covers") or {}).items()},
+              "parts": _covers_auec(e),
+              "loot": [_loot_label(loot_by_id[i]) for i in e["loot"] if i in loot_by_id],
               "closes": e["closes"], "category": e.get("category"), "note": e.get("note"),
               "entered_by_name": _resolve_member_name(e["entered_by"], None),
               "created_at": e["created_at"], "voided_at": e.get("voided_at"),
@@ -13464,6 +13499,9 @@ async def session_no_take(op_id: int, run_id: int, body: SessionNoTakeIn,
                              for e in db.list_op_ledger(op_id) if not e.get("voided_at")):
         raise HTTPException(status_code=409,
                             detail="this run has money recorded on it — void that first")
+    if not body.undo and any(x["run_id"] == run_id for x in db.list_op_haul(op_id)):
+        raise HTTPException(status_code=409,
+                            detail="this run has loot logged on it. Move or delete that first.")
     if bool(run.get("sold_at")) != body.undo:
         return _session_view(op, user)                  # already that way
     at = _now_iso()
@@ -13567,11 +13605,122 @@ class SessionSaleIn(BaseModel):
     kind: str = Field(pattern="^(income|expense)$")
     amount: int = Field(ge=1, le=100_000_000_000)
     roster_id: int
-    runs: list[int] = Field(min_length=1, max_length=_SESSION_MAX_RUNS)
+    runs: list[int] = Field(default_factory=list, max_length=_SESSION_MAX_RUNS)
     parts: dict[int, int] | None = None
     closes: bool = True
     category: str | None = Field(default=None, max_length=16)
     note: str = Field(default="", max_length=200)
+    # §4.9.1: the loot lines this sale sells (their runs are covered too), and
+    # how to divide it across runs when no typed parts: by what each run
+    # carried (same unit only) or evenly.
+    loot: list[int] = Field(default_factory=list, max_length=500)
+    split: str = Field(default="even", pattern="^(even|carried)$")
+
+
+def _session_sold_loot(ledger: list[dict]) -> set:
+    """Loot line ids a live sale says it sold (§4.9.1). Derived, so a void
+    frees them."""
+    return {i for e in ledger if not e.get("voided_at") and e["kind"] == "income"
+            and e["closes"] for i in e["loot"]}
+
+
+def _loot_label(x: dict) -> str:
+    q = x["qty"]
+    q = int(q) if float(q).is_integer() else q
+    unit = "SCU" if x["unit"] == "scu" else ("piece" if q == 1 else "pieces")
+    return f"{q:,} {unit} {x['item']}" if isinstance(q, int) else f"{q} {unit} {x['item']}"
+
+
+class SessionLootIn(BaseModel):
+    """One loot line (§4.9.1). run_id omitted = the run that's going."""
+    item: str = Field(min_length=1, max_length=60)
+    qty: float = Field(gt=0, le=10_000_000)
+    unit: str = Field(default="scu", pattern="^(scu|pcs)$")
+    roster_id: int | None = None
+    run_id: int | None = None
+    note: str = Field(default="", max_length=120)
+
+
+def _session_loot_line(op: dict, body: SessionLootIn, user: dict) -> tuple[dict, dict]:
+    """(line fields, run) after checking the run and holder belong here."""
+    op_id = op["id"]
+    names = {r["id"]: _op_row_name(r) for r in db.list_op_roster(op_id)}
+    runs = {r["id"]: r for r in _session_runs(op_id, time.time(), names)}
+    if body.run_id is None:
+        run = next((r for r in runs.values() if r["current"]), None)
+        if run is None:
+            raise HTTPException(status_code=400, detail="pick the run it came from")
+    else:
+        run = runs.get(body.run_id)
+        if run is None:
+            raise HTTPException(status_code=400, detail="pick a run from this session")
+    if run["no_take"]:
+        raise HTTPException(status_code=409, detail=f"run #{run['n']} is marked No take")
+    holder = None
+    if body.roster_id is not None:
+        holder = _roster_row_of(op_id, body.roster_id)["id"]
+    item = " ".join(body.item.split())
+    if not item:
+        raise HTTPException(status_code=400, detail="say what it is")
+    return ({"run_id": run["id"], "item": item, "qty": float(body.qty), "unit": body.unit,
+             "holder_roster": holder, "note": body.note.strip() or None}, run)
+
+
+def _require_loot_open(op: dict) -> None:
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="this session is closed")
+
+
+def _loot_line_of(op_id: int, lid: int) -> dict:
+    x = db.get_op_haul(lid)
+    if x is None or x["session_id"] != op_id:
+        raise HTTPException(status_code=404, detail="unknown loot line")
+    if lid in _session_sold_loot(db.list_op_ledger(op_id)):
+        raise HTTPException(status_code=409, detail="it's sold. Void the sale first to change it.")
+    return x
+
+
+@app.post("/api/ops/{op_id}/session/loot")
+async def session_add_loot(op_id: int, body: SessionLootIn, user: dict = Depends(require_session)):
+    """Log loot picked up on a run (§4.9.1): what, how much, whose ship. No
+    price; that's the sale."""
+    op = _require_session_op(op_id, user)
+    _require_loot_open(op)
+    line, run = _session_loot_line(op, body, user)
+    if len(db.list_op_haul(op_id)) >= 2000:
+        raise HTTPException(status_code=400, detail="this session's loot log is full")
+    lid = db.add_op_haul(op_id, line, user["id"], time.time())
+    _op_log(op_id, user, "haul_add", {"label": _loot_label(line), "run": run["n"], "loot_id": lid})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.put("/api/ops/{op_id}/session/loot/{lid}")
+async def session_edit_loot(op_id: int, lid: int, body: SessionLootIn,
+                            user: dict = Depends(require_session)):
+    """Fix a loot line (or move it to another run) until it's sold."""
+    op = _require_session_op(op_id, user)
+    _require_loot_open(op)
+    old = _loot_line_of(op_id, lid)
+    if body.run_id is None:
+        body.run_id = old["run_id"]
+    line, run = _session_loot_line(op, body, user)
+    db.update_op_haul(lid, line, time.time())
+    _op_log(op_id, user, "haul_edit", {"from": _loot_label(old), "to": _loot_label(line),
+                                       "run": run["n"], "loot_id": lid})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.delete("/api/ops/{op_id}/session/loot/{lid}")
+async def session_delete_loot(op_id: int, lid: int, user: dict = Depends(require_session)):
+    op = _require_session_op(op_id, user)
+    _require_loot_open(op)
+    old = _loot_line_of(op_id, lid)
+    db.delete_op_haul(lid)
+    _op_log(op_id, user, "haul_delete", {"label": _loot_label(old), "loot_id": lid})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
 
 
 @app.post("/api/ops/{op_id}/session/sales")
@@ -13586,7 +13735,22 @@ async def session_add_sale(op_id: int, body: SessionSaleIn,
     row = _roster_row_of(op_id, body.roster_id)
     names = {r["id"]: _op_row_name(r) for r in db.list_op_roster(op_id)}
     derived = {r["id"]: r for r in _session_runs(op_id, time.time(), names)}
-    ids = list(dict.fromkeys(body.runs))
+    lines = []
+    if body.loot:
+        if body.kind != "income":
+            raise HTTPException(status_code=400, detail="only a sale sells loot")
+        sold = _session_sold_loot(db.list_op_ledger(op_id))
+        by_id = {x["id"]: x for x in db.list_op_haul(op_id)}
+        for lid in dict.fromkeys(body.loot):
+            x = by_id.get(lid)
+            if x is None:
+                raise HTTPException(status_code=400, detail="pick loot from this session")
+            if lid in sold:
+                raise HTTPException(status_code=409, detail=f"{x['item']} is already sold")
+            lines.append(x)
+    ids = list(dict.fromkeys(list(body.runs) + [x["run_id"] for x in lines]))
+    if not ids:
+        raise HTTPException(status_code=400, detail="pick the runs or the loot it covers")
     for rid in ids:
         r = derived.get(rid)
         if r is None:
@@ -13605,7 +13769,11 @@ async def session_add_sale(op_id: int, body: SessionSaleIn,
                                 detail="the amounts per run must add up to the total")
         covers = {rid: int(body.parts[rid]) for rid in ids}
     else:
-        covers = {rid: 1 for rid in ids}
+        carried = nav_core.loot_carried_weights(lines) if body.split == "carried" else None
+        if carried is not None and set(carried) == set(ids):
+            covers = {rid: carried[rid] for rid in ids}
+        else:
+            covers = {rid: 1 for rid in ids}
     cat = None
     if body.kind == "expense":
         cat = body.category if body.category in _OP_EXPENSE_CATEGORIES else "other"
@@ -13613,11 +13781,13 @@ async def session_add_sale(op_id: int, body: SessionSaleIn,
                              "roster_id": body.roster_id, "category": cat,
                              "note": body.note.strip() or None, "entered_by": user["id"],
                              "created_at": _now_iso(), "covers": covers,
-                             "closes": body.kind == "income" and body.closes})
+                             "closes": body.kind == "income" and body.closes,
+                             "loot": [x["id"] for x in lines]})
     _op_log(op_id, user, "ledger_add",
             {"kind": body.kind, "amount": body.amount, "name": _op_row_name(row),
              "note": body.note.strip() or None,
-             "runs": sorted(derived[r]["n"] for r in ids)})
+             "runs": sorted(derived[r]["n"] for r in ids),
+             "loot": [_loot_label(x) for x in lines][:20]})
     await _op_changed(op_id)
     return _session_view(db.get_op(op_id), user)
 

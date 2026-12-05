@@ -8809,6 +8809,19 @@ class SessionSplitTests(unittest.TestCase):
         self.assertEqual(s["totals"]["pot"], 800)
         self._sum0(s)
 
+    def test_loot_carried_weights(self):
+        lines = [{"run_id": 3, "qty": 32, "unit": "scu"}, {"run_id": 3, "qty": 4, "unit": "scu"},
+                 {"run_id": 4, "qty": 14, "unit": "scu"}]
+        w = nav_core.loot_carried_weights(lines)
+        self.assertEqual(w, {3: 36.0, 4: 14.0})
+        # 1,450,000 split 36:14 across the runs, then each run's crew.
+        s = nav_core.session_split({3: ["a"], 4: ["b"]}, [
+            {"id": 1, "kind": "income", "amount": 1_450_000, "holder": "a", "covers": w}])
+        self.assertEqual(s["runs"][3]["pot"], 1_044_000)
+        self.assertEqual(s["runs"][4]["pot"], 406_000)
+        self.assertIsNone(nav_core.loot_carried_weights(lines + [{"run_id": 4, "qty": 6, "unit": "pcs"}]))
+        self.assertIsNone(nav_core.loot_carried_weights([]))
+
     def test_expense_on_an_unsold_run_is_held_until_it_sells(self):
         crews = {1: ["L", "a"], 2: ["L", "a", "b"]}
         fuel = {"id": 2, "kind": "expense", "amount": 600, "holder": "a", "covers": {1: 1, 2: 1}}
