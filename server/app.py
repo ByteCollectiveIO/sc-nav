@@ -2051,6 +2051,9 @@ _RATE_LIMITS = {
     # Flags (#50 slice 8b): a member flags a handful of things a week; a loop
     # filling the admin queue is not.
     "flag": (20, 3600.0),
+    # Payment screenshots (#51): one per payment, inside the image quota; a
+    # loop would fill that quota for everyone.
+    "proof": (30, 3600.0),
 }
 
 
@@ -3632,6 +3635,10 @@ async def market_sweep_loop():
             await _session_idle_sweep()
         except Exception as exc:
             print(f"[sc-nav] session idle sweep error: {exc}")
+        try:     # the org's opt-in "did it arrive?" ping (#51 slice 4)
+            await _session_confirm_nudges()
+        except Exception as exc:
+            print(f"[sc-nav] session nudge error: {exc}")
         global _intel_sweep_at
         if time.monotonic() - _intel_sweep_at > 3600:
             _intel_sweep_at = time.monotonic()
@@ -11298,6 +11305,9 @@ def _op_log_text(e: dict) -> str:
             return (f"ended the session after {p['idle_h']} h with no activity{out}"
                     f" at its last activity, {_hhmm(p['at'])}")
         return "ended the session" + out
+    if k == "proof":
+        return (f"{'replaced the' if p.get('replaced') else 'attached a'} screenshot on "
+                f"{p.get('from')} → {p.get('to')} {_auec(p.get('amount') or 0)}")
     if k in ("stint_add", "stint_edit", "stint_delete"):
         def span(x):
             return (f"{_hhmm(x['in'])}–{_hhmm(x['out']) if x.get('out') else 'still on'}"
@@ -11610,6 +11620,9 @@ def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tu
     is_guest = {r["id"]: not r.get("discord_id") for r in roster}
     by_did = {r["id"]: r.get("discord_id") for r in roster}
     manage = _op_can_manage(op, user)
+    session = op.get("kind") == "session"
+    # A payment screenshot is for the session's crew and admins (§4.7).
+    sees_proof = session and (me is not None or manage or bool(user.get("is_admin")))
     committed = db.list_op_transfers(op["id"])
     residual = nav_core.op_residual_balances(balances, committed)
     planned = nav_core.plan_op_transfers(residual, order=[r["id"] for r in roster])
@@ -11639,6 +11652,17 @@ def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tu
              "mine_to_send": t["from_roster"] == me, "mine_to_receive": t["to_roster"] == me}
         v["can_send"] = not v["sent_at"] and not v["received_at"] and can(t, "sent")
         v["can_receive"] = not v["received_at"] and can(t, "received")
+        # Proof (#51 §4.7): Confirmed = the recipient's tap; Attested = the
+        # payer's screenshot of the in-game transfer. One image per payment,
+        # replaceable until the recipient confirms.
+        fid = t.get("proof_file_id") if stored else None
+        v["proof"] = bool(fid)
+        v["proof_url"] = (f"/api/ops/{op['id']}/session/transfers/{t['id']}/proof?v={fid}"
+                          if fid and sees_proof else None)
+        v["can_proof"] = bool(session and stored and v["sent_at"] and not v["received_at"]
+                              and can(t, "sent"))
+        v["level"] = ("confirmed" if v["received_at"]
+                      else "attested" if v["sent_at"] and fid else None)
         # What's still owed on this payment: all of it, or — once a dispute
         # says how much arrived — the rest. Copy/You-line/nags use this.
         arrived = v["disputed_arrived"] if v["disputed_at"] else None
@@ -13162,6 +13186,8 @@ def _session_view(op: dict, user: dict) -> dict:
                     "out_at": x["out_at"]} for x in stints],
         "can_discard": (_op_can_manage(op, user) and op["phase"] == "live"
                         and len(runs) == 1),
+        "closed_at": op.get("closed_at"),
+        "receipts": _ops_notify_category() is not None,
         "log": [{"id": e["id"], "at": e["created_at"], "kind": e["kind"],
                  "actor_name": (_resolve_member_name(e["actor_id"], None)
                                 if e.get("actor_id") else "system"),
@@ -13632,6 +13658,229 @@ async def session_mark_transfer(op_id: int, body: OpTransferMarkIn,
     runs = _session_runs(op_id, time.time(), names)
     await _mark_transfer(op_id, body, user, _session_money(op, roster, runs, user)["transfers"])
     return _session_view(db.get_op(op_id), user)
+
+
+# --- repeat runs: proof + receipts (#51 slice 4, §4.7) -----------------------
+_PROOF_MAX_IN = 15 * 1024 * 1024        # a game screenshot is a few MB; 4K PNG under 15
+
+
+def _store_image(out: bytes, mime: str, w: int, h: int) -> int:
+    """Store re-encoded image bytes in the Intelligence file store (dedup by
+    hash, quota + disk floor) and return the intel_files id."""
+    sha = intel_files.sha256(out)
+    path = _intel_file_path({"sha256": sha, "mime": mime})
+    if not path.is_file():
+        left = _intel_quota_left()
+        if left is not None and len(out) > left:
+            raise HTTPException(status_code=409, detail=(
+                "The org's image storage is full. An admin can raise it in Settings → Data."))
+        if _intel_disk_free() - len(out) < INTEL_DISK_FLOOR:
+            raise HTTPException(status_code=409, detail="The server's disk is nearly full.")
+        INTEL_FILES_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".part")
+        tmp.write_bytes(out)
+        os.replace(tmp, path)
+    fid, _ = db.intel_file_add(sha, mime, len(out), w, h, None, _now_iso())
+    return fid
+
+
+def _session_transfer(op: dict, tid: int, user: dict) -> dict:
+    roster = db.list_op_roster(op["id"])
+    names = {r["id"]: _op_row_name(r) for r in roster}
+    runs = _session_runs(op["id"], time.time(), names)
+    tx = _session_money(op, roster, runs, user)["transfers"]
+    t = next((x for x in tx if x["stored"] and x["id"] == tid), None)
+    if t is None:
+        raise HTTPException(status_code=404, detail="unknown payment")
+    return t
+
+
+@app.post("/api/ops/{op_id}/session/transfers/{tid}/proof")
+async def session_transfer_proof(op_id: int, tid: int, file: UploadFile = File(...),
+                                 user: dict = Depends(require_session)):
+    """Attach (or replace) the screenshot of an in-game transfer to a payment
+    marked sent — the payer or a manager, until the recipient confirms (§4.7).
+    Re-encoded like every stored image (format sniff, pixel cap, WebP, which
+    strips metadata); counts toward the org's image quota."""
+    op = _require_op(op_id, _SESSION_KINDS)
+    t = _session_transfer(op, tid, user)
+    if t["received_at"]:
+        raise HTTPException(status_code=409, detail="it's confirmed received — no screenshot needed")
+    if not t["sent_at"]:
+        raise HTTPException(status_code=409, detail="mark it sent first")
+    if not t["can_proof"]:
+        raise HTTPException(status_code=403, detail="only the payer or a manager can attach a screenshot")
+    rate_limit("proof", user["id"])
+    data = await file.read(_PROOF_MAX_IN + 1)
+    if len(data) > _PROOF_MAX_IN:
+        raise HTTPException(status_code=413, detail="That image is over 15 MB.")
+    try:
+        out, mime, w, h = await asyncio.to_thread(intel_files.reencode, data)
+    except intel_files.ImageError as exc:
+        raise HTTPException(status_code=400, detail=f"That image can't be used: {exc}.")
+    fid = _store_image(out, mime, w, h)
+    if not db.set_op_transfer_proof(tid, fid):
+        raise HTTPException(status_code=409, detail="it was just confirmed received")
+    _op_log(op_id, user, "proof", {"from": t["from_name"], "to": t["to_name"],
+                                   "amount": t["amount"], "replaced": t["proof"]})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.get("/api/ops/{op_id}/session/transfers/{tid}/proof")
+def session_transfer_proof_file(op_id: int, tid: int, user: dict = Depends(require_session)):
+    """A payment's screenshot: the session's crew, its managers and admins."""
+    op = _require_op(op_id, _SESSION_KINDS)
+    t = db.get_op_transfer(tid)
+    ok = (user.get("is_admin") or _op_can_manage(op, user)
+          or any(r.get("discord_id") == user["id"] for r in db.list_op_roster(op_id)))
+    f = db.intel_file_get(t["proof_file_id"]) if t and t["op_id"] == op_id and t.get("proof_file_id") else None
+    if not ok or not f or not _intel_file_path(f).is_file():
+        raise HTTPException(status_code=404, detail="Image not found.")
+    return FileResponse(_intel_file_path(f), media_type=f["mime"],
+                        headers={"Cache-Control": "private, max-age=3600"})
+
+
+class SessionReopenIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=_OP_REASON_MAX)
+
+
+@app.post("/api/ops/{op_id}/session/close")
+async def session_close(op_id: int, user: dict = Depends(require_session)):
+    """Close an ended session: its record is final (no more sales or timeline
+    edits), payments can still be marked, and the receipt posts to Discord."""
+    op = _require_session_op(op_id, user)
+    if op["phase"] == "live":
+        raise HTTPException(status_code=409, detail="end the session first")
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="it's already closed")
+    at = _now_iso()
+    db.update_op(op_id, {"phase": "closed", "closed_at": at}, at)
+    _op_log(op_id, user, "phase", {"action": "close", "from": "settle", "to": "closed"})
+    # A closed_at from an earlier close = re-closing after a reopen: an update.
+    _notify_bg(_notify_session_receipt(op_id, updated=bool(op.get("closed_at"))))
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.post("/api/ops/{op_id}/session/reopen")
+async def session_reopen(op_id: int, body: SessionReopenIn, user: dict = Depends(require_session)):
+    """Reopen a closed session to fix it (with a reason, logged and posted)."""
+    op = _require_session_op(op_id, user)
+    if op["phase"] != "closed":
+        raise HTTPException(status_code=409, detail="it isn't closed")
+    reason = body.reason.strip()
+    if len(reason) < _OP_REASON_MIN:
+        raise HTTPException(status_code=400, detail="give a reason to reopen it")
+    at = _now_iso()
+    db.update_op(op_id, {"phase": "settle"}, at)
+    _op_log(op_id, user, "phase", {"action": "reopen", "from": "closed", "to": "settle"}, reason)
+    _notify_bg(_notify_op_reopened(op, user, reason, at))
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+def _session_receipt_embed(op: dict, *, updated: bool) -> dict:
+    """The plain receipt a closed session posts (§4.7): runs, sales, and each
+    person's total with how much of it is confirmed / attested / still open.
+    No pings — it's a record."""
+    viewer = {"id": op["organizer_id"], "is_admin": False}
+    roster = db.list_op_roster(op["id"])
+    names = {r["id"]: _op_row_name(r) for r in roster}
+    runs = _session_runs(op["id"], time.time(), names)
+    m = _session_money(op, roster, runs, viewer)
+    T = m["totals"]
+    sold = sum(1 for r in runs if r.get("state") == "sold")
+    part = sum(1 for r in runs if r.get("state") == "part_sold")
+    no_take = sum(1 for r in runs if r.get("no_take"))
+    bits = [f"{len(runs)} run{'s' if len(runs) != 1 else ''}"]
+    bits += [f"{n} {w}" for n, w in ((sold, "sold"), (part, "part sold"), (no_take, "no take")) if n]
+    money = f"Sold {_auec(T['income'])}"
+    if T["expenses"]:
+        money += f" · expenses {_auec(T['expenses'])}"
+    money += f" · split {_auec(T['pot'] + m['held_expenses'] - m['unplaced'])}"
+    lines = []
+    for p in m["people"]:
+        if not p["share"] and not p["left"] and not p["held"]:
+            continue
+        inc = [t for t in m["transfers"] if t["to_roster"] == p["roster_id"]]
+        conf = sum(t["amount"] for t in inc if t["level"] == "confirmed")
+        att = sum(t["amount"] for t in inc if t["level"] == "attested")
+        sent = sum(t["owed"] for t in inc if t["sent_at"] and not t["level"])
+        todo = sum(t["owed"] for t in inc if not t["sent_at"])
+        st = [f"{_auec(conf)} received ✓"] if conf else []
+        st += [f"{_auec(att)} paid · screenshot"] if att else []
+        st += [f"{_auec(sent)} sent, unconfirmed"] if sent else []
+        st += [f"{_auec(todo)} still to send"] if todo else []
+        if p["left"] > 0:
+            st.append(f"sends {_auec(p['left'])}")
+        line = f"**{_md_plain(p['name'])}** — {_auec(p['share'])}"
+        lines.append(line + (": " + " · ".join(st) if st else " · settled"))
+    open_ = [t for t in m["transfers"] if not t["received_at"]]
+    fields = [{"name": "Runs + sales", "value": _clip(" · ".join(bits) + "\n" + money)},
+              {"name": "Crew — earned and paid", "value": _clip("\n".join(lines) or "Nobody earned a share.")},
+              {"name": "Payments", "value": (
+                  "Every payment confirmed received." if not open_ else
+                  f"{len(open_)} still open ({_auec(sum(t['owed'] for t in open_))}); "
+                  "they can still be marked on the record.")}]
+    for f in fields:
+        f["inline"] = False
+    desc = (f"{_discord_ts(op.get('started_at'), 'f')} · led by "
+            f"{_md_plain(_resolve_member_name(op['organizer_id'], None))}")
+    mins = _op_minutes(op.get("started_at"), op.get("ended_at"))
+    if mins:
+        desc += f" · {mins // 60}h {mins % 60:02d}m" if mins >= 60 else f" · {mins} min"
+    return _embed(f"🧾 {'Receipt updated' if updated else 'Receipt'}: {op['name']}", desc,
+                  url=_app_url(f"#/ops/{op['id']}"),
+                  color=_EMBED_WARN if updated else _EMBED_INFO, fields=fields)
+
+
+async def _notify_session_receipt(op_id: int, updated: bool) -> None:
+    cat = _ops_notify_category()
+    op = db.get_op(op_id)
+    if cat is None or op is None or op.get("kind") != "session":
+        return
+    await notify.send(cat, "", embed=_session_receipt_embed(op, updated=updated),
+                      dedup_key=f"session-receipt:{op_id}:{op.get('closed_at')}")
+
+
+_NUDGE_AFTER = timedelta(hours=24)
+
+
+def ops_confirm_nudge() -> bool:
+    """Org opt-in (§4.7): one "did it arrive?" ping per unconfirmed payment."""
+    return db.get_setting("ops_confirm_nudge", "0") == "1"
+
+
+async def _session_confirm_nudges() -> int:
+    """24 h after a session payment is marked sent and still unconfirmed, ping
+    its recipient ONCE (honoring their ping opt-out). Off unless the org turns
+    it on. Rides the minute sweep loop; returns how many it sent."""
+    if not ops_confirm_nudge():
+        return 0
+    cat = _ops_notify_category()
+    if cat is None:
+        return 0
+    now = datetime.now(timezone.utc)
+    sent = 0
+    for t in db.session_nudges_due((now - _NUDGE_AFTER).isoformat()):
+        if not db.claim_op_transfer_nudge(t["id"], now.isoformat()):
+            continue
+        op = db.get_op(t["op_id"])
+        to_row = db.get_op_roster_row(t["to_roster"]) or {}
+        from_row = db.get_op_roster_row(t["from_roster"]) or {}
+        if not op or not to_row.get("discord_id"):
+            continue
+        mentions, ping = _mentions(to_row["discord_id"])
+        await notify.send(cat, ping.strip(), embed=_embed(
+            f"Did it arrive? {_auec(t['amount'])} from {_op_row_name(from_row)}",
+            f"{_md_plain(_op_row_name(from_row))} marked {_auec(t['amount'])} sent to "
+            f"{_md_plain(_op_row_name(to_row))} for {_md_plain(op['name'])} a day ago. "
+            "Open the session to confirm it received, or dispute it.",
+            url=_app_url(f"#/ops/{op['id']}"), color=_EMBED_INFO),
+            mentions=mentions, dedup_key=f"session-nudge:{t['id']}")
+        sent += 1
+    return sent
 
 
 # --- org inventory & goals (shared item catalog) ---------------------------
@@ -17049,6 +17298,7 @@ async def get_settings(user: dict = Depends(require_session)):
         "discord_role_aliases": role_aliases(),       # event role → Discord role ids
         **intel_settings(),                           # Intelligence access + review (#50)
         "op_default_rules": org_default_op_rules(),   # ops payout defaults (§4.1)
+        "ops_confirm_nudge": ops_confirm_nudge(),   # #51 §4.7 opt-in
         "survey_depletion_ageoff_min": survey_depletion_ageoff_min(),  # ⛏ mined-out lifetime (#37)
         "feed_refresh_h": feed_refresh_h(),          # auto price-refresh interval (#33, 0 = off)
         "feeds_refreshed_at": int(feeds_refreshed_at),  # epoch of the last uexcorp pull
@@ -17098,6 +17348,7 @@ class SettingsIn(BaseModel):
     events_admin_only: bool | None = None
     # Subscribed calendar links (public-by-URL). Turning it off deletes them all.
     calendar_feed_enabled: bool | None = None
+    ops_confirm_nudge: bool | None = None
     # Event role → Discord roles it @-pings ({} clears). Validated in the handler.
     discord_role_aliases: dict[str, list[RoleAliasIn]] | None = Field(default=None, max_length=40)
     # Intelligence (#50 slice 2): RESTRICTED clearance + reviewer role lists, the
@@ -17195,6 +17446,8 @@ async def update_settings(body: SettingsIn, admin: dict = Depends(require_admin)
                        "1" if body.event_builtin_templates else "0")
     if body.events_admin_only is not None:
         db.set_setting("events_admin_only", "1" if body.events_admin_only else "0")
+    if body.ops_confirm_nudge is not None:
+        db.set_setting("ops_confirm_nudge", "1" if body.ops_confirm_nudge else "0")
     if body.calendar_feed_enabled is not None:
         db.set_setting("calendar_feed_enabled", "1" if body.calendar_feed_enabled else "0")
         if not body.calendar_feed_enabled:
@@ -17280,6 +17533,7 @@ async def update_settings(body: SettingsIn, admin: dict = Depends(require_admin)
             "discord_role_aliases": role_aliases(),
             **intel_settings(),
             "op_default_rules": org_default_op_rules(),
+            "ops_confirm_nudge": ops_confirm_nudge(),   # #51 §4.7 opt-in
             "survey_depletion_ageoff_min": survey_depletion_ageoff_min(),
             "feed_refresh_h": feed_refresh_h(),
             "extra_admin_ids": extra_admin_ids(),

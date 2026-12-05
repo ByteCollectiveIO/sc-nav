@@ -18625,3 +18625,133 @@ class RepeatRunsTimelineApiTests(_RepeatRunsHarness):
         self.now += 600
         v = self._tap(sid, "on", roster_id=self._person(v, "Vex")["roster_id"])["view"]
         self.assertFalse(self._person(v, "Vex")["check"])
+
+
+class RepeatRunsProofApiTests(_RepeatRunsHarness):
+    """docs/mission-profit-tracker.md §4.7 (#51 slice 4): payment screenshots
+    (Attested vs Confirmed), Close session + its Discord receipt, and the
+    org's opt-in "did it arrive?" nudge."""
+
+    _two_runs = RepeatRunsMoneyApiTests._two_runs
+    _sale = RepeatRunsMoneyApiTests._sale
+
+    def setUp(self):
+        super().setUp()
+        self._files = Path(tempfile.mkdtemp())
+        orig = app.INTEL_FILES_DIR
+        app.INTEL_FILES_DIR = self._files
+        self.addCleanup(lambda: (setattr(app, "INTEL_FILES_DIR", orig),
+                                 shutil.rmtree(self._files, ignore_errors=True)))
+        app._rate_hits.clear()
+
+    def _paid_vex(self):
+        """One sale, Kestrel → Vex marked sent. Returns (sid, view, vex tx)."""
+        sid, r1, r2, crew = self._two_runs()
+        v = self._sale(sid, kind="income", amount=900, roster_id=crew["Kestrel"], runs=[r1, r2])
+        t = next(x for x in v["money"]["transfers"] if x["to_name"] == "Vex")
+        v = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"from_roster": t["from_roster"], "to_roster": t["to_roster"],
+                                   "amount": t["amount"], "action": "sent"}).json()
+        return sid, v, next(x for x in v["money"]["transfers"] if x["to_name"] == "Vex")
+
+    def _attach(self, sid, tid, data=None, code=200):
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/{tid}/proof",
+                             files={"file": ("shot.png", data or _png(), "image/png")})
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def test_screenshot_attests_a_payment_and_confirm_outranks_it(self):
+        sid, v, t = self._paid_vex()
+        self.assertEqual((t["level"], t["proof"], t["can_proof"]), (None, False, True))
+        # Only the payer (or a manager) attaches; the recipient can't.
+        self._as("2")
+        self._attach(sid, t["id"], code=403)
+        self._as("1")
+        self._attach(sid, t["id"], data=b"not an image", code=400)
+        v = self._attach(sid, t["id"])
+        t = next(x for x in v["money"]["transfers"] if x["to_name"] == "Vex")
+        self.assertEqual((t["level"], t["proof"]), ("attested", True))
+        self.assertIn("attached a screenshot on Kestrel → Vex 375 aUEC", [e["text"] for e in v["log"]])
+        # Crew see it (re-encoded to WebP); someone not on the session doesn't.
+        self._as("2")
+        r = self.client.get(t["proof_url"])
+        self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/webp"))
+        self._as("4")
+        self.assertEqual(self.client.get(t["proof_url"]).status_code, 404)
+        self.assertIsNone(next(x for x in self.client.get(f"/api/ops/{sid}").json()["money"]["transfers"]
+                               if x["to_name"] == "Vex")["proof_url"])
+        # Replaceable until confirmed; then it's Confirmed and frozen.
+        self._as("1")
+        v = self._attach(sid, t["id"], data=_png(color=(200, 20, 20)))
+        self.assertIn("replaced the screenshot", v["log"][-1]["text"])
+        self._as("2")
+        v = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"tid": t["id"], "action": "received"}).json()
+        t = next(x for x in v["money"]["transfers"] if x["to_name"] == "Vex")
+        self.assertEqual((t["level"], t["can_proof"]), ("confirmed", False))
+        self._as("1")
+        self._attach(sid, t["id"], code=409)
+        # The image sweep keeps a payment's screenshot.
+        fid = db.get_op_transfer(t["id"])["proof_file_id"]
+        gone = db.intel_files_take_orphans("9999-01-01T00:00:00+00:00")
+        self.assertNotIn(fid, [f["id"] for f in gone])
+
+    def test_close_posts_a_receipt_and_freezes_the_record(self):
+        sid, v, t = self._paid_vex()
+        self._attach(sid, t["id"])
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/close").status_code, 409)  # still live
+        self.client.post(f"/api/ops/{sid}/session/end")
+        v = self.client.post(f"/api/ops/{sid}/session/close").json()
+        self.assertEqual(v["phase"], "closed")
+        self.assertIn("closed the record", [e["text"] for e in v["log"]])
+        # Closed: no more sales or timeline edits; payments still get marked.
+        self._sale(sid, 409, kind="income", amount=10, roster_id=t["from_roster"], runs=[v["runs"][0]["id"]])
+        self._as("2")
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                                          json={"tid": t["id"], "action": "received"}).status_code, 200)
+        # The receipt: each person's total and how much of it is proven.
+        e = app._session_receipt_embed(db.get_op(sid), updated=False)
+        crew = next(f["value"] for f in e["fields"] if f["name"].startswith("Crew"))
+        self.assertIn("**Vex** — 375 aUEC: 375 aUEC received ✓", crew)
+        self.assertIn("**Rook** — 150 aUEC: 150 aUEC still to send", crew)
+        self.assertIn("**Kestrel** — 375 aUEC: sends 150 aUEC", crew)
+        self.assertIn("1 still open", next(f["value"] for f in e["fields"] if f["name"] == "Payments"))
+        self.assertNotIn("<@", json.dumps(e))                       # a record: no pings
+        sent, orig_send, orig_cfg = [], notify.send, notify.is_configured
+
+        async def _capture(category, text, **kw):
+            sent.append((category, text, kw.get("mentions")))
+            return True
+        notify.send, notify.is_configured = _capture, (lambda c: c == "ops")
+        try:
+            asyncio.run(app._notify_session_receipt(sid, updated=False))
+        finally:
+            notify.send, notify.is_configured = orig_send, orig_cfg
+        self.assertEqual(sent, [("ops", "", None)])
+        # Reopen needs a reason; it goes back to settling.
+        self._as("1")
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/reopen", json={"reason": ""}).status_code, 422)
+        v = self.client.post(f"/api/ops/{sid}/session/reopen", json={"reason": "forgot a sale"}).json()
+        self.assertEqual(v["phase"], "settle")
+
+    def test_confirm_nudge_is_opt_in_and_pings_once(self):
+        sid, v, t = self._paid_vex()
+        sent, orig_send, orig_cfg = [], notify.send, notify.is_configured
+
+        async def _capture(category, text, **kw):
+            sent.append((category, text, kw.get("mentions")))
+            return True
+        notify.send, notify.is_configured = _capture, (lambda c: c == "ops")
+        try:
+            with mock.patch.object(app, "_NUDGE_AFTER", timedelta(seconds=-60)):
+                self.assertEqual(asyncio.run(app._session_confirm_nudges()), 0)    # off by default
+            db.set_setting("ops_confirm_nudge", "1")
+            # On, but it was marked sent seconds ago, not 24 h: nothing yet.
+            self.assertEqual(asyncio.run(app._session_confirm_nudges()), 0)
+            with mock.patch.object(app, "_NUDGE_AFTER", timedelta(seconds=-60)):   # "a day later"
+                self.assertEqual(asyncio.run(app._session_confirm_nudges()), 1)
+                self.assertEqual(asyncio.run(app._session_confirm_nudges()), 0)    # once
+        finally:
+            notify.send, notify.is_configured = orig_send, orig_cfg
+            db.set_setting("ops_confirm_nudge", "0")
+        self.assertEqual(sent, [("ops", "<@2>", ["2"])])

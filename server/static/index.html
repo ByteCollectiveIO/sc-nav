@@ -6002,6 +6002,14 @@
           <div id="op-default-rules-box"></div>
           <button id="op-default-rules-save" style="margin-top:8px;">Save defaults</button>
           <div class="muted" id="op-default-rules-status" role="status" aria-live="polite" style="font-size:12px; margin-top:4px;"></div>
+          <label style="display:flex; gap:8px; align-items:center; margin-top:14px;">
+            <input id="ops-confirm-nudge" type="checkbox"> Remind recipients to confirm repeat-runs payments
+          </label>
+          <div class="muted" style="font-size:12px; margin-top:4px;">
+            A day after a payment is marked sent and still unconfirmed, its recipient gets one ping in the
+            Ops Discord channel asking if it arrived. Members who turned pings off are named, not pinged.
+          </div>
+          <div class="muted" id="ops-confirm-nudge-status" role="status" aria-live="polite" style="font-size:12px; margin-top:4px;"></div>
         </div>
       </section>
       <section class="set-sec" data-sec="data" aria-label="Data and resets" hidden>
@@ -18100,8 +18108,12 @@ function opTxRow(t, op) {
     : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
         (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
         (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
+    : t.sent_at && t.level === "attested" ? `<span class="op-t-st" title="The payer attached a screenshot of the in-game transfer; the recipient hasn't confirmed yet">paid · screenshot</span>`
     : t.sent_at ? `<span class="op-t-st">sent, awaiting confirmation</span>`
     : `<span class="op-t-st muted">to send</span>`;
+  // Payment screenshots (repeat-runs sessions, #51 §4.7).
+  const shot = (t.proof_url ? `<a class="ev-btn sm" href="${esc(t.proof_url)}" target="_blank" rel="noopener">Screenshot</a>` : "") +
+    (t.can_proof ? `<button class="ev-btn sm" data-proof="${t.id}" title="A screenshot of the in-game transfer, for proof. Replaceable until they confirm.">${t.proof ? "Replace screenshot" : "Attach screenshot"}</button>` : "");
   // A dispute is settled by the recipient confirming once they're whole, so
   // the payer's row would otherwise sit there with nothing to do.
   const missing = short ? esc(fmtAuec(t.owed)) : "what's missing";
@@ -18118,7 +18130,7 @@ function opTxRow(t, op) {
     (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
       : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
     ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
-    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${acts}</span>${hint}</li>`;
+    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${shot}${acts}</span>${hint}</li>`;
 }
 
 function opPayoutPanel(op) {
@@ -18575,7 +18587,7 @@ function drawSession(op) {
       `<div class="ev-meta"><span class="ev-chip">repeat runs</span> leader: ${esc(op.organizer_name)} · started ${esc(sessHM(op.started_at))}` +
       (op.ended_at ? ` · ended ${esc(sessHM(op.ended_at))}` : "") + `</div></div>` +
       (cur ? `<div class="rs-run-now">RUN ${cur.n} · <span id="rs-clock" data-since="${cur.started_at}"></span></div>`
-           : `<div class="rs-run-now">ENDED<span id="rs-clock" hidden></span></div>`) + `</div>` +
+           : `<div class="rs-run-now">${op.phase === "closed" ? "CLOSED" : "ENDED"}<span id="rs-clock" hidden></span></div>`) + `</div>` +
     (live ? `<div class="ev-section-h">On the run (${on.length})</div>` +
       `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` : "") +
     (off.length ? `<div class="ev-section-h">${live ? "Off · seen today" : "Crew"}</div><div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
@@ -18594,6 +18606,10 @@ function drawSession(op) {
     sessionMoneyHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
       (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
+    (op.can_manage && op.phase === "settle" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn primary" id="rs-close">Close session</button>` +
+      `<span class="muted">Makes the record final${op.receipts ? " and posts the receipt to Discord" : ""}. Payments can still be marked after.</span></div>` : "") +
+    (op.can_manage && op.phase === "closed" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn" id="rs-reopen">Reopen…</button>` +
+      `<span class="muted">Closed. Payments can still be marked; reopen to fix a sale or the timeline.</span></div>` : "") +
     `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
       op.log.slice().reverse().map(e => `<li><time datetime="${esc(e.at)}">${esc(fmtEventTime(e.at))}</time> <span><b>${esc(e.actor_name)}</b> ${esc(e.text)}` +
         (e.reason ? ` <span class="op-reason">— “${esc(e.reason)}”</span>` : "") + `</span></li>`).join("") +
@@ -18765,6 +18781,37 @@ function bindSession(op) {
       : "The current run ends now.";
     if (!(await confirmDialog(msg + " Its runs stay here to be sold.", { title: "End the session?", confirmLabel: "End session" }))) return;
     try { drawSession(await sessionPost(op, "/end")); } catch (err) { sessionFail(err); }
+  };
+  root.querySelectorAll("[data-proof]").forEach(b => b.onclick = () => {
+    const pick = document.createElement("input");
+    pick.type = "file"; pick.accept = "image/png,image/jpeg,image/webp,image/gif";
+    pick.onchange = async () => {
+      const f = pick.files[0]; if (!f) return;
+      if (f.size > 15 * 1024 * 1024) { sessionFail(new Error("That image is over 15 MB.")); return; }
+      b.disabled = true; b.textContent = "Uploading…";
+      const fd = new FormData(); fd.append("file", f);
+      try {
+        const r = await fetch(`/api/ops/${op.id}/session/transfers/${b.dataset.proof}/proof`, { method: "POST", body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Couldn't upload that.");
+        drawSession(d);
+      } catch (err) { b.disabled = false; b.textContent = "Attach screenshot"; sessionFail(err); }
+    };
+    pick.click();
+  });
+  if ($("rs-close")) $("rs-close").onclick = async () => {
+    const open = (op.money.transfers || []).filter(t => !t.received_at).length;
+    if (!(await confirmDialog((open ? `${open} payment${open === 1 ? " is" : "s are"} still open; they can still be marked after closing. ` : "") +
+        "No more sales or timeline changes unless you reopen it." + (op.receipts ? " The receipt posts to Discord." : ""),
+        { title: "Close the session?", confirmLabel: "Close session" }))) return;
+    try { drawSession(await sessionPost(op, "/close")); } catch (err) { sessionFail(err); }
+  };
+  if ($("rs-reopen")) $("rs-reopen").onclick = async () => {
+    const reason = await promptDialog("It's logged and posted. Close it again when you're done; the receipt posts as an update.",
+      { title: "Reopen the session?", confirmLabel: "Reopen", placeholder: "Why? (required)" });
+    if (reason == null) return;
+    if (!reason.trim()) { sessionFail(new Error("Give a reason to reopen it.")); return; }
+    try { drawSession(await sessionPost(op, "/reopen", { reason: reason.trim() })); } catch (err) { sessionFail(err); }
   };
   if ($("rs-discard")) $("rs-discard").onclick = async () => {
     if (!(await confirmDialog("Nothing from this session is kept.", { title: "Discard this session?", confirmLabel: "Discard", danger: true }))) return;
@@ -33585,6 +33632,7 @@ async function loadSettings() {
       $("cal-feed-enabled").checked = !!s.calendar_feed_enabled;
       renderCalFeedCount(s.calendar_feed_count || 0);
     }
+    if (s.ops_confirm_nudge != null) $("ops-confirm-nudge").checked = !!s.ops_confirm_nudge;
     if (s.op_default_rules && !$("op-default-rules-box").contains(document.activeElement)) {
       opDefaultRules = s.op_default_rules;
       $("op-default-rules-box").innerHTML = rulesEditorHtml("op-def", s.op_default_rules);
@@ -35217,6 +35265,17 @@ $("events-admin-only").onchange = async () => {
     st.textContent = on ? "Only admins can create events." : "Any member can create events.";
   } catch { st.textContent = "Couldn't save."; $("events-admin-only").checked = !on; }
 };
+$("ops-confirm-nudge").onchange = async () => {
+  const box = $("ops-confirm-nudge"), st = $("ops-confirm-nudge-status"), on = box.checked;
+  st.textContent = "Saving…";
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ops_confirm_nudge: on }) });
+    if (!r.ok) throw 0;
+    st.textContent = on ? "On: one reminder per unconfirmed payment, a day after it's sent." : "Off.";
+  } catch { st.textContent = "Couldn't save."; box.checked = !on; }
+};
+
 $("cal-feed-enabled").onchange = async () => {
   const st = $("cal-feed-status"), box = $("cal-feed-enabled"), on = box.checked;
   // Off deletes every member's link, so it gets a confirm; on is a deliberate
