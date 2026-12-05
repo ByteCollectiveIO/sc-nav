@@ -17617,10 +17617,9 @@ async function renderOpsHome() {
     `<div class="panel"><div class="ev-head"><h2 class="ev-screen-h">OPS</h2></div>` +
     `<p class="ev-intro">Run a mission and keep an honest record of it: who was there, and every ` +
     `change anyone made. Scheduled events start theirs from the event page (<b>Run mission</b>); ` +
-    `for a spur-of-the-moment op, start one below.</p>` +
-    `<div id="ops-todo"></div>` +
-    `<div class="ev-section-h">Running now</div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
-    `<div id="ops-settling"></div>` +
+    `for a spur-of-the-moment op, start one here.</p>` +
+    // Start an op sits at the top so it never sinks below a growing list of
+    // running ops (user's call 2026-12-05).
     `<div class="ev-form-card op-quick"><div class="ev-section-h" id="op-q-h">Start an op</div>` +
       `<div class="op-quick-row">` +
       `<input id="op-q-name" class="ti" maxlength="120" placeholder="Name, e.g. Tuesday salvage" aria-label="Op name">` +
@@ -17634,7 +17633,11 @@ async function renderOpsHome() {
           `<span><b>Repeat runs</b><span class="muted">Same mission over and over. People come and go; each run's take is split among who was on it.</span></span></label>` +
       `</div>` +
       `<div class="op-quick-row"><button class="ev-btn primary" id="op-q-go">Start</button>` +
-      `<span id="op-q-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span></div></div></div>` +
+      `<span id="op-q-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span></div></div>` +
+    `<div id="ops-todo"></div>` +
+    `<div class="ev-section-h">Running now</div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
+    `<div id="ops-settling"></div>` +
+    `</div>` +
     `<div class="panel"><h2>🎲 LOOT ROLL</h2>` +
       `<p class="ev-note">A rare drop and no op running? Roll for it on the spot. Everyone in the roll picks Need, Want or Pass on their own screen, and each roll can be checked right after. ` +
       `Inside an op, use its Loot panel instead — it's the same tool.</p>` +
@@ -17692,7 +17695,7 @@ async function renderOpsHome() {
     if ($(el)) $(el).innerHTML = ops.length ? ops.map(opCard).join("") : `<p class="stat-empty">${empty}</p>`;
   };
   opsWaitingOnMe().then(ops => { if ($("ops-todo")) $("ops-todo").innerHTML = opsWaitingHtml(ops); });
-  list("active", "ops-active", "Nothing running. Start an op below, or open an event and choose Run mission.");
+  list("active", "ops-active", "Nothing running. Start an op above, or open an event and choose Run mission.");
   list("closed", "ops-closed", "No records yet — a closed op lands here.");
   const seg = (mine) => {
     $("ops-rec-all").classList.toggle("on", !mine); $("ops-rec-all").setAttribute("aria-pressed", String(!mine));
