@@ -27,8 +27,10 @@ that can't be edited.
 
 An op is either **event-linked** — started with **Run mission** on an event,
 so the signups, contracts and payout rules are already there — or a
-**quick op** for a spur-of-the-moment run with no event behind it. There's
-also a standalone **Loot roll** for a rare drop when no op is running.
+**quick op** for a spur-of-the-moment run with no event behind it. For the
+same mission repeated all day with a crew that comes and goes, start
+**Repeat runs** instead (see below). There's also a standalone **Loot roll**
+for a rare drop when no op is running.
 
 ## How to use it
 
@@ -39,12 +41,30 @@ also a standalone **Loot roll** for a rare drop when no op is running.
    waitlisted, maybe) and the organizer on its roster, tagged with how they
    signed up, plus the event's contracts and payout rules.
 2. **Quick op**: open **Ops** from the launcher (`#/ops`). Under
-   **Quick op**, type a name (e.g. `Tuesday salvage`), optionally pick a
-   template (its name, contracts and payout rules come with it), and click
-   `Start quick op`.
+   **Start an op**, type a name (e.g. `Tuesday salvage`), leave
+   **One mission** picked, optionally pick a template (its name, contracts
+   and payout rules come with it), and click `Start`.
 3. The Ops home lists what's **Running now**, what's **Settling up**, any
    payments **Waiting on you**, and **RECORDS** (`All` or `Mine`). Quick ops
    also appear on the Event Planner's board and calendar.
+
+### Repeat runs
+
+For one mission farmed several times a day while people drop in and out.
+Under **Start an op**, pick **Repeat runs**, name it (e.g. `Pyro cargo raid`)
+and click `Start`. You're on, and run 1 is going.
+
+- **Tap a name** to check someone on or off. **+ someone new** finds an org
+  member and puts them on. Each tap shows a toast for a few seconds:
+  **Undo** reverses it, **Earlier…** moves it back 5, 15, 30 or 60 minutes
+  (or to an exact time) when you tapped late. Back on within 2 minutes of
+  going off counts as one stretch, so a disconnect costs nothing.
+- **Run done** ends the run and starts the next one with whoever is on.
+- **Runs** lists every run with who was on. Anyone on a run for at least
+  2 minutes gets one equal share of it; "joined late" and "left early" are
+  labels only. A run that earned nothing (a wipe) gets **No take**.
+- **End session** checks everyone out and ends the current run. Sales and
+  payments for the runs are the next step (not built yet).
 
 ### Setup — build the roster
 

@@ -11169,6 +11169,9 @@ _OP_REASON_MAX = 300
 class OpCreateIn(BaseModel):
     name: str = Field(default="", max_length=_NAME_MAX)
     template_id: str | None = Field(default=None, max_length=_TYPE_MAX)
+    # "Start an op" asks one question (docs/mission-profit-tracker.md §4.1.1):
+    # one = a quick op, exactly as before · repeat = a repeat-runs session.
+    mode: str = Field(default="one", pattern="^(one|repeat)$")
 
 
 class OpRenameIn(BaseModel):
@@ -11208,10 +11211,23 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _require_op(op_id: int) -> dict:
+_OP_KINDS = ("op", "roll")
+_SESSION_KINDS = ("session",)
+
+
+def _require_op(op_id: int, kinds: tuple = _OP_KINDS) -> dict:
+    """The op, refusing kinds the calling route doesn't handle. A repeat-runs
+    session and its runs (#51) are op rows too, but they have their own routes
+    (/api/ops/{id}/session/…): the generic phase/roster/money/loot routes would
+    corrupt them, so those see them as a conflict, not as an op."""
     op = db.get_op(op_id)
     if op is None:
         raise HTTPException(status_code=404, detail="unknown operation")
+    if (op.get("kind") or "op") not in kinds:
+        if op.get("kind") in ("session", "run"):
+            raise HTTPException(status_code=409,
+                                detail="this is a repeat-runs session — use its own screen")
+        raise HTTPException(status_code=409, detail="not available here")
     return op
 
 
@@ -11263,6 +11279,18 @@ def _op_log_text(e: dict) -> str:
     lab = nav_core.OP_ATTENDANCE_LABEL
     if k == "created" and p.get("roll"):
         return f"started a loot roll with {p.get('people', 0)} people"
+    if k == "created" and p.get("session"):
+        return "started a repeat-runs session"
+    if k == "run_done":
+        return f"marked run #{p.get('n')} done" + (
+            f" ({p.get('crew', 0)} with a share)" if p.get("crew") is not None else "")
+    if k == "no_take":
+        return (f"took back No take on run #{p.get('n')}" if p.get("undo")
+                else f"marked run #{p.get('n')} No take (nothing to split)")
+    if k == "session_end":
+        n = p.get("checked_out", 0)
+        return "ended the session" + (
+            f" and checked out {n} {'person' if n == 1 else 'people'}" if n else "")
     if k == "created":
         return (f"opened the op from the event (roster: {p.get('seeded', 0)})"
                 if p.get("event_id") else "opened the op"
@@ -11462,8 +11490,11 @@ def _op_summary(op: dict, user: dict, roster: list[dict] | None = None) -> dict:
             "is_mine": bool(mine) or op["organizer_id"] == user["id"]
                        or user["id"] in (op.get("deputies") or []),
             # Transfers waiting on ME (send or confirm) — the Ops tile's nag.
+            # A repeat-runs session has no op money yet (#51 slice 2).
             "my_todo": (_op_money(op, roster, user)["my_todo"]
-                        if mine and op["phase"] in ("settle", "closed") else 0)}
+                        if mine and op["phase"] in ("settle", "closed")
+                        and op.get("kind") != "session" else 0),
+            "session": _session_summary(op) if op.get("kind") == "session" else None}
 
 
 def _op_view(op: dict, user: dict) -> dict:
@@ -11687,6 +11718,8 @@ async def list_ops(scope: str = "active", user: dict = Depends(require_session))
 async def create_quick_op(body: OpCreateIn, user: dict = Depends(require_session)):
     """A quick op: no event, the caller organizes and is on the roster. Any
     member may. A template (optional) supplies the default name and is recorded."""
+    if body.mode == "repeat":
+        return _create_session(body, user)
     tpl = _resolve_event_template(body.template_id) if body.template_id else None
     name = (body.name or "").strip() or (tpl and (tpl["event"].get("title") or tpl["name"])) \
         or "Quick op"
@@ -11870,8 +11903,15 @@ async def my_ops(user: dict = Depends(require_session)):
 @app.get("/api/ops/{op_id}")
 async def get_op(op_id: int, user: dict = Depends(require_session)):
     """One op with its roster and full log. Every member can read every op —
-    the point is that nobody has to take anyone's word for what happened."""
-    return _op_view(_require_op(op_id), user)
+    the point is that nobody has to take anyone's word for what happened.
+    A repeat-runs session answers with its own view (kind 'session'); one of
+    its runs answers with the session's."""
+    op = _require_op(op_id, _OP_KINDS + _SESSION_KINDS + ("run",))
+    if op.get("kind") == "run":
+        op = _require_op(int(op["session_id"]), _SESSION_KINDS)
+    if op.get("kind") == "session":
+        return _session_view(op, user)
+    return _op_view(op, user)
 
 
 @app.patch("/api/ops/{op_id}")
@@ -12830,9 +12870,390 @@ async def op_member_search(op_id: int, q: str = "", user: dict = Depends(require
     """Name search for adding a member to an op's roster or deputies (op
     managers only). Returns names, never handles, and skips members who opted
     out of the directory — they can still add themselves with "I'm here"."""
-    op = _require_op(op_id)
+    op = _require_op(op_id, _OP_KINDS + _SESSION_KINDS)
     _require_op_manager(op, user)
     return {"members": _member_name_search(q)}
+
+
+# --- repeat runs (docs/mission-profit-tracker.md, #51 slice 1) -------------
+# A session = the day's farm: an op row (kind 'session') whose roster is the
+# crew, a stint per stretch someone was on, and runs (kind 'run' op rows) as
+# the stretches between "Run done" taps. Who earned a share of a run is
+# derived from the stints (nav_core.run_crew), never stored. Taps don't write
+# log rows: the stints ARE the record of who was on (§4.2), and an undo
+# deletes the edge outright. Money (sales, the payment list) is slice 2.
+
+_SESSION_FRESH_S = 300     # undo / "Earlier…" only touch an edge written this recently
+_SESSION_MAX_RUNS = 200
+
+
+class SessionTapIn(BaseModel):
+    """Tap someone on or off. `roster_id` = someone already in the session;
+    `discord_id` = "+ someone new" (an org member; starts ON). `at` = epoch
+    seconds the tap stands for ("Earlier…"); omitted = now."""
+    action: str = Field(pattern="^(on|off)$")
+    roster_id: int | None = None
+    discord_id: str | None = Field(default=None, max_length=24)
+    at: float | None = Field(default=None, ge=0, le=1e11)
+
+
+class SessionUndoIn(BaseModel):
+    stint_id: int
+    op: str = Field(pattern="^(insert|reopen|close)$")
+    prev_out: float | None = Field(default=None, ge=0, le=1e11)
+    added_roster_id: int | None = None
+
+
+class SessionRetimeIn(BaseModel):
+    stint_id: int
+    edge: str = Field(pattern="^(in|out)$")
+    at: float = Field(ge=0, le=1e11)
+
+
+def _epoch(iso: str | None) -> float | None:
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso)
+    except ValueError:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def _iso_at(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat()
+
+
+def _hhmm(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%M UTC")
+
+
+def _session_summary(op: dict) -> dict:
+    """The list card's line for a session: who's on now, how many runs."""
+    stints = db.list_op_stints(op["id"])
+    return {"on": sum(1 for x in stints if x["out_at"] is None),
+            "people": len({x["roster_id"] for x in stints}),
+            "runs": len(db.list_session_runs(op["id"]))}
+
+
+def _create_session(body: OpCreateIn, user: dict) -> dict:
+    """"Start an op" → Repeat runs: the session goes live at once with the
+    leader ON and run #1 running — there's nothing to set up."""
+    now = time.time()
+    at = _iso_at(now)
+    name = (body.name or "").strip() or "Repeat runs"
+    sid = db.create_op({"name": name[:_NAME_MAX], "organizer_id": user["id"],
+                        "kind": "session", "phase": "live", "started_at": at,
+                        "created_at": at})
+    rid = db.add_op_roster(sid, {"discord_id": user["id"], "signed_up": "organizer",
+                                 "added_by": user["id"], "created_at": at})
+    db.add_op_stint(sid, rid, now, user["id"], now)
+    db.create_op({"name": f"{name[:_NAME_MAX - 8]} · run 1", "organizer_id": user["id"],
+                  "kind": "run", "phase": "live", "session_id": sid, "started_at": at,
+                  "created_at": at})
+    _op_log(sid, user, "created", {"session": True})
+    return _session_view(db.get_op(sid), user)
+
+
+def _require_session_op(op_id: int, user: dict, manage: bool = True) -> dict:
+    op = _require_op(op_id, _SESSION_KINDS)
+    if manage:
+        _require_op_manager(op, user)
+    return op
+
+
+def _require_session_open(op: dict) -> None:
+    if op["phase"] != "live":
+        raise HTTPException(status_code=409, detail="this session has ended")
+
+
+def _session_current_run(sid: int) -> dict | None:
+    return next((r for r in db.list_session_runs(sid) if r["phase"] == "live"), None)
+
+
+_TAP_ERRORS = {
+    "already_on": "they're already on",
+    "not_on": "they're already off",
+    "future": "that time is in the future",
+    "before_session": "that's before the session started",
+    "after_out": "that's after they went off",
+    "not_off": "they're still on",
+    "unknown": "that tap is gone",
+}
+
+
+def _tap_error(plan: dict) -> HTTPException:
+    k = plan["error"]
+    if k == "overlap":
+        msg = f"they were on until {_hhmm(plan['until'])}"
+    elif k == "before_in":
+        msg = f"that's before they came on at {_hhmm(plan['in_at'])}"
+    else:
+        msg = _TAP_ERRORS.get(k, "can't do that")
+    return HTTPException(status_code=409, detail=msg)
+
+
+def _session_view(op: dict, user: dict) -> dict:
+    """The crew board (§4.1): who's ON / OFF now, the runs with their derived
+    crew, and the log. `now` is the server clock, so the page's run timer and
+    "Earlier…" times agree with the server's."""
+    now = time.time()
+    sid = op["id"]
+    roster = db.list_op_roster(sid)
+    stints = db.list_op_stints(sid)
+    by_person: dict = {}
+    for st in stints:
+        by_person.setdefault(st["roster_id"], []).append(st)
+    names = {r["id"]: _op_row_name(r) for r in roster}
+    crew = []
+    for r in roster:
+        mine = by_person.get(r["id"], [])
+        open_ = next((x for x in mine if x["out_at"] is None), None)
+        last = max(mine, key=lambda x: x["in_at"]) if mine else None
+        crew.append({"roster_id": r["id"], "discord_id": r.get("discord_id"),
+                     "name": names[r["id"]], "on": open_ is not None,
+                     "since": (open_["in_at"] if open_ else (last or {}).get("out_at")),
+                     "stint_id": (open_ or last or {}).get("id"),
+                     "is_me": r.get("discord_id") == user["id"]})
+    flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
+            for x in stints]
+    runs = []
+    for n, run in enumerate(db.list_session_runs(sid), start=1):
+        start = _epoch(run.get("started_at")) or now
+        end = _epoch(run.get("ended_at"))
+        rows = nav_core.run_crew(flat, start, end if end is not None else now)
+        runs.append({
+            "id": run["id"], "n": n, "current": run["phase"] == "live",
+            "started_at": start, "ended_at": end,
+            "sold_at": run.get("sold_at"), "no_take": bool(run.get("sold_at")),
+            "shares": sum(c["share"] for c in rows),
+            "crew": [{**c, "name": names.get(c["person_id"], "?")} for c in rows]})
+    view = {
+        "id": sid, "kind": "session", "name": op["name"], "phase": op["phase"],
+        "organizer_id": op["organizer_id"],
+        "organizer_name": _resolve_member_name(op["organizer_id"], None),
+        "started_at": _epoch(op.get("started_at")), "ended_at": _epoch(op.get("ended_at")),
+        "now": now, "can_manage": _op_can_manage(op, user),
+        "min_share_s": nav_core.RUN_MIN_S, "bounce_s": nav_core.RUN_BOUNCE_S,
+        "fresh_s": _SESSION_FRESH_S,
+        "crew": crew, "runs": runs,
+        "can_discard": (_op_can_manage(op, user) and op["phase"] == "live"
+                        and len(runs) == 1),
+        "log": [{"id": e["id"], "at": e["created_at"], "kind": e["kind"],
+                 "actor_name": (_resolve_member_name(e["actor_id"], None)
+                                if e.get("actor_id") else "system"),
+                 "text": _op_log_text(e), "reason": e.get("reason")}
+                for e in db.list_op_log(sid)]}
+    return view
+
+
+@app.post("/api/ops/{op_id}/session/tap")
+async def session_tap(op_id: int, body: SessionTapIn, user: dict = Depends(require_session)):
+    """Tap someone on or off (§4.2). Returns the board plus `undo`, the one
+    thing the toast needs to reverse this exact tap."""
+    op = _require_session_op(op_id, user)
+    _require_session_open(op)
+    now = time.time()
+    at = body.at if body.at is not None else now
+    roster = db.list_op_roster(op_id)
+    added = None
+    if body.discord_id is not None:
+        did = body.discord_id.strip()
+        if body.action != "on":
+            raise HTTPException(status_code=400, detail="someone new starts on")
+        if not did.isdigit() or did not in members_dir.by_id:
+            raise HTTPException(status_code=400, detail="pick an org member who has signed in")
+        row = next((r for r in roster if r.get("discord_id") == did), None)
+        if row is None:
+            if len(roster) >= _MAX_OP_ROSTER:
+                raise HTTPException(status_code=400, detail="the crew list is full")
+            added = db.add_op_roster(op_id, {"discord_id": did, "added_by": user["id"],
+                                             "created_at": _iso_at(now)})
+            row = db.get_op_roster_row(added)
+    else:
+        row = next((r for r in roster if r["id"] == body.roster_id), None)
+        if row is None:
+            raise HTTPException(status_code=404, detail="not in this session")
+    mine = [x for x in db.list_op_stints(op_id) if x["roster_id"] == row["id"]]
+    plan = nav_core.plan_stint_tap(mine, body.action, at, now,
+                                   _epoch(op.get("started_at")) or now)
+    if "error" in plan:
+        if added:
+            db.delete_op_roster(added)
+        raise _tap_error(plan)
+    if plan["op"] == "insert":
+        stint_id = db.add_op_stint(op_id, row["id"], plan["in_at"], user["id"], now)
+    elif plan["op"] == "reopen":
+        stint_id = plan["stint_id"]
+        db.set_op_stint_edge(stint_id, "out", None, None, now)
+    else:
+        stint_id = plan["stint_id"]
+        db.set_op_stint_edge(stint_id, "out", plan["out_at"], user["id"], now)
+    await _op_changed(op_id)
+    return {"view": _session_view(db.get_op(op_id), user),
+            "undo": {"stint_id": stint_id, "op": plan["op"],
+                     "prev_out": plan.get("prev_out"), "added_roster_id": added,
+                     "name": _op_row_name(row), "action": body.action,
+                     "at": plan.get("in_at") or plan.get("out_at") or at}}
+
+
+def _fresh_stint(op_id: int, stint_id: int, now: float) -> dict:
+    st = db.get_op_stint(stint_id)
+    if st is None or st["session_id"] != op_id:
+        raise HTTPException(status_code=404, detail="that tap is gone")
+    if now - float(st["edited_at"]) > _SESSION_FRESH_S:
+        raise HTTPException(status_code=409, detail="too late to undo that tap")
+    return st
+
+
+@app.post("/api/ops/{op_id}/session/undo")
+async def session_undo(op_id: int, body: SessionUndoIn, user: dict = Depends(require_session)):
+    """Reverse one fresh tap exactly (the toast's Undo). No log row: an undone
+    mis-tap never happened (§4.2)."""
+    op = _require_session_op(op_id, user)
+    _require_session_open(op)
+    now = time.time()
+    st = _fresh_stint(op_id, body.stint_id, now)
+    if body.op == "insert":
+        if st["out_at"] is not None:
+            raise HTTPException(status_code=409, detail="they've gone off since")
+        db.delete_op_stint(st["id"])
+        rid = body.added_roster_id
+        if rid is not None and rid == st["roster_id"] and not any(
+                x["roster_id"] == rid for x in db.list_op_stints(op_id)):
+            db.delete_op_roster(rid)          # "+ someone new" by mistake: gone entirely
+    elif body.op == "reopen":
+        if st["out_at"] is not None or body.prev_out is None:
+            raise HTTPException(status_code=409, detail="they've gone off since")
+        if not st["in_at"] < body.prev_out <= now:
+            raise HTTPException(status_code=400, detail="bad undo")
+        db.set_op_stint_edge(st["id"], "out", body.prev_out, None, now)
+    else:
+        if st["out_at"] is None:
+            raise HTTPException(status_code=409, detail="they're on already")
+        others = [x for x in db.list_op_stints(op_id)
+                  if x["roster_id"] == st["roster_id"] and x["id"] != st["id"]]
+        if any(x["out_at"] is None or x["in_at"] > st["in_at"] for x in others):
+            raise HTTPException(status_code=409, detail="they've been tapped since")
+        db.set_op_stint_edge(st["id"], "out", None, None, now)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.post("/api/ops/{op_id}/session/retime")
+async def session_retime(op_id: int, body: SessionRetimeIn,
+                         user: dict = Depends(require_session)):
+    """"Earlier…" on a fresh tap: move that edge back (§4.2). Fixing an older
+    stint is the timeline's job (slice 3), which logs it."""
+    op = _require_session_op(op_id, user)
+    _require_session_open(op)
+    now = time.time()
+    st = _fresh_stint(op_id, body.stint_id, now)
+    mine = [x for x in db.list_op_stints(op_id) if x["roster_id"] == st["roster_id"]]
+    plan = nav_core.plan_stint_retime(mine, st["id"], body.edge, body.at, now,
+                                      _epoch(op.get("started_at")) or now)
+    if "error" in plan:
+        raise _tap_error(plan)
+    db.set_op_stint_edge(st["id"], body.edge, plan["at"], None, now)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.post("/api/ops/{op_id}/session/run-done")
+async def session_run_done(op_id: int, user: dict = Depends(require_session)):
+    """End the current run and start the next one at the same instant with
+    whoever is ON (§4.3) — there's no separate "Run again" step."""
+    op = _require_session_op(op_id, user)
+    _require_session_open(op)
+    runs = db.list_session_runs(op_id)
+    cur = next((r for r in runs if r["phase"] == "live"), None)
+    if cur is None:
+        raise HTTPException(status_code=409, detail="no run is going")
+    if len(runs) >= _SESSION_MAX_RUNS:
+        raise HTTPException(status_code=400, detail="this session has too many runs — end it and start another")
+    now = time.time()
+    at = _iso_at(now)
+    db.update_op(cur["id"], {"phase": "settle", "ended_at": at}, at)
+    flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
+            for x in db.list_op_stints(op_id)]
+    shares = sum(c["share"] for c in nav_core.run_crew(
+        flat, _epoch(cur.get("started_at")) or now, now))
+    db.create_op({"name": f"{op['name'][:_NAME_MAX - 12]} · run {len(runs) + 1}",
+                  "organizer_id": op["organizer_id"], "kind": "run", "phase": "live",
+                  "session_id": op_id, "started_at": at, "created_at": at})
+    _op_log(op_id, user, "run_done", {"n": len(runs), "crew": shares})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+class SessionNoTakeIn(BaseModel):
+    undo: bool = False
+
+
+@app.post("/api/ops/{op_id}/session/runs/{run_id}/no-take")
+async def session_no_take(op_id: int, run_id: int, body: SessionNoTakeIn,
+                          user: dict = Depends(require_session)):
+    """A finished run nobody earned on (wipe, server crash): sold with a zero
+    pot, kept on the record (§4.3). Logged both ways."""
+    op = _require_session_op(op_id, user)
+    runs = db.list_session_runs(op_id)
+    n = next((i for i, r in enumerate(runs, start=1) if r["id"] == run_id), None)
+    if n is None:
+        raise HTTPException(status_code=404, detail="not a run of this session")
+    run = runs[n - 1]
+    if run["phase"] == "live":
+        raise HTTPException(status_code=409, detail="tap Run done first")
+    if bool(run.get("sold_at")) != body.undo:
+        return _session_view(op, user)                  # already that way
+    at = _now_iso()
+    db.update_op(run_id, {"sold_at": None if body.undo else at}, at)
+    _op_log(op_id, user, "no_take", {"n": n, "undo": body.undo})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.post("/api/ops/{op_id}/session/end")
+async def session_end(op_id: int, user: dict = Depends(require_session)):
+    """End the session: check everyone still on out now and end the current
+    run (§4.2 forgotten check-outs) — or drop it, when it's a run nobody has a
+    share of yet (Run done tapped just before ending). It moves to Settling,
+    where its runs wait to be sold (slice 2)."""
+    op = _require_session_op(op_id, user)
+    _require_session_open(op)
+    now = time.time()
+    at = _iso_at(now)
+    n = db.close_open_stints(op_id, now, user["id"], now)
+    cur = _session_current_run(op_id)
+    dropped = False
+    if cur is not None:
+        flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
+                for x in db.list_op_stints(op_id)]
+        crew = nav_core.run_crew(flat, _epoch(cur.get("started_at")) or now, now)
+        if not any(c["share"] for c in crew) and len(db.list_session_runs(op_id)) > 1:
+            # "Run done" then "End session" leaves a run nobody earned a share
+            # of yet; it isn't a run, so it doesn't go on the record.
+            db.delete_op(cur["id"])
+            dropped = True
+        else:
+            db.update_op(cur["id"], {"phase": "settle", "ended_at": at}, at)
+    db.update_op(op_id, {"phase": "settle", "ended_at": at}, at)
+    _op_log(op_id, user, "session_end", {"checked_out": n, "dropped_empty_run": dropped})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.delete("/api/ops/{op_id}/session")
+async def session_discard(op_id: int, user: dict = Depends(require_session)):
+    """Throw away a session started by mistake — only while run #1 is still
+    going (no run is on the record yet)."""
+    op = _require_session_op(op_id, user)
+    runs = db.list_session_runs(op_id)
+    if op["phase"] != "live" or len(runs) > 1:
+        raise HTTPException(status_code=409,
+                            detail="a run is already on the record — end the session instead")
+    db.delete_op(op_id)
+    await _op_changed(op_id)
+    return {"ok": True}
 
 
 # --- org inventory & goals (shared item catalog) ---------------------------

@@ -3182,6 +3182,45 @@
     gap: 8px; flex-wrap: wrap; }
   .ev-op-line a { color: var(--accent); }
   .op-quick-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  /* "Start an op": one question picks the kind (#51) */
+  .op-q-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin: 10px 0; }
+  .op-q-mode { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px 12px; cursor: pointer; font-size: 13px; }
+  .op-q-mode:has(input:checked) { border-color: var(--accent); }
+  .op-q-mode input { margin-top: 3px; accent-color: var(--accent); }
+  .op-q-mode > span { display: flex; flex-direction: column; gap: 2px; }
+  .op-q-mode .muted { font-size: 12px; }
+  /* ---- repeat runs session: crew board (#51) ---- */
+  .rs-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .rs-head .ev-chip { margin-right: 6px; }
+  .rs-run-now { font-size: 15px; font-weight: 700; letter-spacing: 1px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .rs-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+  .rs-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px;
+    border: 1px solid var(--border); border-radius: 18px; background: var(--panel2); color: var(--dim);
+    font: inherit; font-size: 13px; }
+  button.rs-chip { cursor: pointer; }
+  button.rs-chip:hover:not(:disabled) { border-color: var(--accent); }
+  .rs-chip.on { color: var(--text); border-color: var(--good); }
+  .rs-chip.on .rs-dot { color: var(--good); }
+  .rs-chip.me { font-weight: 600; }
+  .rs-t { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .rs-add { max-width: 420px; margin: 4px 0 14px; }
+  .rs-acts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 14px; }
+  .rs-acts .muted { font-size: 12px; }
+  .rs-done { min-height: 40px; padding: 8px 22px; }
+  .rs-run { border-top: 1px solid var(--border); padding: 8px 0; }
+  .rs-run summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; font-size: 13px; }
+  .rs-run-n { font-weight: 700; min-width: 2.2em; }
+  .rs-state { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 3px; padding: 1px 6px; }
+  .rs-run-body { padding: 6px 0 2px 2.2em; }
+  .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+  .rs-note { font-size: 12px; margin-top: 10px; }
+  .rs-end { display: flex; gap: 8px; margin-top: 14px; }
+  .rs-toast { flex-wrap: wrap; max-width: calc(100vw - 24px); }
+  .rs-tbtn { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--accent);
+    font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; }
+  .rs-tbtn:hover { border-color: var(--accent); }
+  .rs-time { width: 110px; padding: 4px 6px; font-size: 12px; }
   .op-quick-row .ti { flex: 2; min-width: 180px; }
   .op-quick-row select, .op-add select { flex: 1; min-width: 150px; padding: 8px 10px; font: inherit;
     font-size: 13px; background: var(--panel2); color: var(--text); border: 1px solid var(--border);
@@ -17261,6 +17300,7 @@ function loadOps() {
   const r = opsSubRoute();
   if (r.view === "op") return renderOpPage(r.id);
   opCurrent = null;
+  sessionStopClock();
   return renderOpsHome();
 }
 
@@ -17284,14 +17324,23 @@ function opCountsLine(c, setup) {
 
 const opDisplayName = n => String(n || "").replace(/^Roll: /, "");
 
+// A repeat-runs session's card line: who's on now and how many runs (#51).
+function sessionCountsLine(s, phase) {
+  const runs = `${s.runs} run${s.runs === 1 ? "" : "s"}`;
+  if (phase !== "live") return `${s.people} ${s.people === 1 ? "person" : "people"} · ${runs}`;
+  return `<b>${s.on}</b> on now · run ${s.runs} going`;
+}
+
 function opCard(o) {
   const when = o.started_at || o.created_at;
+  // The events board re-tags every op as kind "op", so a session is spotted by its summary.
+  const chip = o.session ? "repeat runs" : o.event_id ? "event" : "quick op";
+  const phase = o.session && o.phase === "settle" ? `<span class="ev-phase ev-phase-closed">Ended</span>` : opPhaseBadge(o.phase);
   return `<a class="ev-card" href="#/ops/${o.id}">` +
     `<div class="ev-card-top"><div class="ev-title">${esc(o.name)}</div>` +
-    `<div class="ev-chips">${opPhaseBadge(o.phase)}` +
-    (o.event_id ? `<span class="ev-chip">event</span>` : `<span class="ev-chip">quick op</span>`) + `</div></div>` +
+    `<div class="ev-chips">${phase}<span class="ev-chip">${chip}</span></div></div>` +
     `<div class="ev-meta">${evGlyph("◷")}${esc(fmtEventTime(when))} &nbsp;·&nbsp; by ${esc(o.organizer_name)}</div>` +
-    `<div class="ev-meta">${opCountsLine(o.counts, o.phase === "setup")}</div></a>`;
+    `<div class="ev-meta">${o.session ? sessionCountsLine(o.session, o.phase) : opCountsLine(o.counts, o.phase === "setup")}</div></a>`;
 }
 
 // The Ops home's Loot roll tool: pick people, name the drop, go.
@@ -17373,16 +17422,24 @@ async function renderOpsHome() {
     `<div class="panel"><div class="ev-head"><h2 class="ev-screen-h">OPS</h2></div>` +
     `<p class="ev-intro">Run a mission and keep an honest record of it: who was there, and every ` +
     `change anyone made. Scheduled events start theirs from the event page (<b>Run mission</b>); ` +
-    `for a spur-of-the-moment op, start a quick op.</p>` +
+    `for a spur-of-the-moment op, start one below.</p>` +
     `<div id="ops-todo"></div>` +
     `<div class="ev-section-h">Running now</div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
     `<div id="ops-settling"></div>` +
-    `<div class="ev-form-card op-quick"><div class="ev-section-h">Quick op</div>` +
+    `<div class="ev-form-card op-quick"><div class="ev-section-h" id="op-q-h">Start an op</div>` +
       `<div class="op-quick-row">` +
       `<input id="op-q-name" class="ti" maxlength="120" placeholder="Name, e.g. Tuesday salvage" aria-label="Op name">` +
-      `<select id="op-q-tpl" aria-label="Template"><option value="">No template</option></select>` +
-      `<button class="ev-btn primary" id="op-q-go">Start quick op</button></div>` +
-      `<span id="op-q-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span></div></div>` +
+      `<select id="op-q-tpl" aria-label="Template"><option value="">No template</option></select></div>` +
+      // One question decides the kind (docs/mission-profit-tracker.md §4.1.1): One mission is today's
+      // quick op, pre-selected so anyone who used it before gets the same thing by pressing Start.
+      `<div class="op-q-modes" role="radiogroup" aria-labelledby="op-q-h">` +
+        `<label class="op-q-mode"><input type="radio" name="op-q-mode" value="one" checked>` +
+          `<span><b>One mission</b><span class="muted">One crew, one payout at the end.</span></span></label>` +
+        `<label class="op-q-mode"><input type="radio" name="op-q-mode" value="repeat">` +
+          `<span><b>Repeat runs</b><span class="muted">Same mission over and over. People come and go; each run's take is split among who was on it.</span></span></label>` +
+      `</div>` +
+      `<div class="op-quick-row"><button class="ev-btn primary" id="op-q-go">Start</button>` +
+      `<span id="op-q-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span></div></div></div>` +
     `<div class="panel"><h2>🎲 LOOT ROLL</h2>` +
       `<p class="ev-note">A rare drop and no op running? Roll for it on the spot. Everyone in the roll picks Need, Want or Pass on their own screen, and each roll can be checked right after. ` +
       `Inside an op, use its Loot panel instead — it's the same tool.</p>` +
@@ -17407,11 +17464,19 @@ async function renderOpsHome() {
     sel.insertAdjacentHTML("beforeend", (d.templates || []).map(t =>
       `<option value="${esc(t.id)}">${esc(t.name)}${t.builtin ? " (built-in)" : ""}</option>`).join(""));
   });
+  const qMode = () => (document.querySelector('input[name="op-q-mode"]:checked') || {}).value || "one";
+  // A template seeds an op's rules + contracts; a repeat-runs session has neither.
+  document.querySelectorAll('input[name="op-q-mode"]').forEach(x => x.onchange = () => {
+    $("op-q-tpl").hidden = qMode() === "repeat";
+    $("op-q-name").placeholder = qMode() === "repeat" ? "Name, e.g. Pyro cargo raid" : "Name, e.g. Tuesday salvage";
+  });
   $("op-q-go").onclick = async () => {
     const msg = $("op-q-msg"); msg.textContent = "Starting…";
+    const mode = qMode();
     try {
       const r = await fetch("/api/ops", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: $("op-q-name").value.trim(), template_id: $("op-q-tpl").value || null }) });
+        body: JSON.stringify({ name: $("op-q-name").value.trim(), mode,
+          template_id: mode === "one" ? ($("op-q-tpl").value || null) : null }) });
       if (!r.ok) throw await r.json().catch(() => ({}));
       location.hash = `#/ops/${(await r.json()).id}`;
     } catch (err) { msg.textContent = (err && err.detail) || "Couldn't start the op."; }
@@ -17432,7 +17497,7 @@ async function renderOpsHome() {
     if ($(el)) $(el).innerHTML = ops.length ? ops.map(opCard).join("") : `<p class="stat-empty">${empty}</p>`;
   };
   opsWaitingOnMe().then(ops => { if ($("ops-todo")) $("ops-todo").innerHTML = opsWaitingHtml(ops); });
-  list("active", "ops-active", "Nothing running. Start a quick op below, or open an event and choose Run mission.");
+  list("active", "ops-active", "Nothing running. Start an op below, or open an event and choose Run mission.");
   list("closed", "ops-closed", "No records yet — a closed op lands here.");
   const seg = (mine) => {
     $("ops-rec-all").classList.toggle("on", !mine); $("ops-rec-all").setAttribute("aria-pressed", String(!mine));
@@ -17459,6 +17524,8 @@ async function renderOpPage(id) {
     return;
   }
   if (opsSubRoute().id !== id) return;   // navigated away meanwhile
+  if (op.kind === "session") return drawSession(op);
+  sessionStopClock();
   drawOp(op);
 }
 
@@ -18377,6 +18444,205 @@ function onOpPing(id) {
   if (!opCurrent || opCurrent.id !== id || $("ops-view").hidden) return;
   clearTimeout(opRefetchTimer);
   opRefetchTimer = setTimeout(() => { if (opsSubRoute().id === id) renderOpPage(id); }, 300);
+}
+
+// ---------- repeat runs session (#/ops/<id>, kind "session") ----------
+// docs/mission-profit-tracker.md §4.1–§4.4 (#51 slice 1). The day's farm: a
+// crew board where the leader taps people on and off (each tap = one stint
+// edge, server-side), "Run done" between runs, and the runs with the crew the
+// server derived from the stints. Every tap gets an 8 s toast with Undo and
+// "Earlier…" (5/15/30/60 min ago or an exact time) for a late tap. Times on
+// the wire are epoch seconds; `op.now` is the server clock, so the run timer
+// and "Earlier…" agree with it. Money (sales, payments) is slice 2.
+let sessionClock = null, sessionSkew = 0;
+
+function sessionStopClock() {
+  clearInterval(sessionClock); sessionClock = null;
+  if ($("rs-toast")) $("rs-toast").classList.remove("show");   // a tap's Undo belongs to the board it came from
+}
+const sessNow = () => Date.now() / 1000 + sessionSkew;
+const sessHM = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function sessDur(sec) {
+  const m = Math.max(0, Math.floor(sec / 60));
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+}
+
+function sessionTick() {
+  if (!$("rs-clock") || $("ops-view").hidden) return sessionStopClock();
+  const now = sessNow();
+  document.querySelectorAll("#ops-root [data-since]").forEach(el => {
+    el.textContent = sessDur(now - Number(el.dataset.since));
+  });
+}
+
+function sessionChip(c, manage) {
+  const body = c.on
+    ? `<span class="rs-dot" aria-hidden="true">●</span>${esc(c.name)} <span class="rs-t" data-since="${c.since}"></span>`
+    : `<span class="rs-dot" aria-hidden="true">○</span>${esc(c.name)} <span class="rs-t">${c.since ? `left ${esc(sessHM(c.since))}` : ""}</span>`;
+  const cls = `rs-chip${c.on ? " on" : ""}${c.is_me ? " me" : ""}`;
+  if (!manage) return `<span class="${cls}">${body}</span>`;
+  return `<button type="button" class="${cls}" data-rs-tap="${c.roster_id}" data-rs-act="${c.on ? "off" : "on"}" ` +
+    `aria-label="${esc(c.name)}: ${c.on ? "on the run, tap to check out" : "off, tap to check in"}">${body}</button>`;
+}
+
+// Who was on a run and whether it earned them a share (derived server-side).
+function sessionRunCrew(r) {
+  return r.crew.length ? `<table class="op-share-t rs-crew"><tbody>` + r.crew.map(c =>
+      `<tr><td>${esc(c.name)}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 2 min"}</td>` +
+      `<td class="num">${sessDur(c.seconds)}</td><td>${c.share ? "1 share" : `<span class="muted">no share</span>`}</td></tr>`).join("") + `</tbody></table>`
+    : `<p class="muted">Nobody ${r.current ? "is" : "was"} on.</p>`;
+}
+
+function sessionRunRow(r, op, manage) {
+  const when = `${sessHM(r.started_at)}–${r.ended_at ? sessHM(r.ended_at) : "now"}`;
+  const len = sessDur((r.ended_at || op.now) - r.started_at);
+  const state = r.current ? `<span class="ev-phase ev-phase-live">Going</span>`
+    : r.no_take ? `<span class="rs-state">no take</span>` : `<span class="rs-state">unsold</span>`;
+  const crew = sessionRunCrew(r);
+  const act = manage && !r.current
+    ? `<button type="button" class="ev-btn" data-rs-notake="${r.id}" data-undo="${r.no_take ? 1 : ""}">${r.no_take ? "Undo No take" : "No take"}</button>` : "";
+  const tail = r.current ? `${r.shares} with a share so far` : `${r.shares} with a share`;
+  return `<details class="rs-run"><summary><span class="rs-run-n">#${r.n}</span>${state}` +
+    `<span class="muted">${esc(when)} · ${len} · ${tail}</span></summary>` +
+    `<div class="rs-run-body">${crew}${act ? `<div class="rs-run-acts">${act}<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span></div>` : ""}</div></details>`;
+}
+
+const OP_ATT_WORD = { present: "whole run", late: "joined late", left_early: "left early" };
+
+function drawSession(op) {
+  opCurrent = op;
+  sessionSkew = op.now - Date.now() / 1000;
+  if (op.phase !== "live") sessionStopClock();
+  const live = op.phase === "live", manage = op.can_manage && live;
+  const on = op.crew.filter(c => c.on), off = op.crew.filter(c => !c.on);
+  const cur = op.runs.find(r => r.current);
+  const earlier = op.runs.filter(r => !r.current).reverse();
+  $("ops-root").innerHTML =
+    `<div class="panel rs"><a class="ev-back" href="#/ops">← Ops</a>` +
+    `<div class="rs-head"><div><h2 class="ev-screen-h">${esc(op.name)}</h2>` +
+      `<div class="ev-meta"><span class="ev-chip">repeat runs</span> leader: ${esc(op.organizer_name)} · started ${esc(sessHM(op.started_at))}` +
+      (op.ended_at ? ` · ended ${esc(sessHM(op.ended_at))}` : "") + `</div></div>` +
+      (cur ? `<div class="rs-run-now">RUN ${cur.n} · <span id="rs-clock" data-since="${cur.started_at}"></span></div>`
+           : `<div class="rs-run-now">ENDED<span id="rs-clock" hidden></span></div>`) + `</div>` +
+    (live ? `<div class="ev-section-h">On the run (${on.length})</div>` +
+      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` : "") +
+    (off.length ? `<div class="ev-section-h">${live ? "Off · seen today" : "Crew"}</div><div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
+    (manage ? `<div class="ev-field rs-add"><label for="rs-add">+ someone new</label>` +
+      `<input id="rs-add" class="ti" autocomplete="off" placeholder="Type 2+ letters of an org member's name">` +
+      `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
+    (manage ? `<div class="rs-acts"><button type="button" class="ev-btn primary rs-done" id="rs-done">Run done</button>` +
+      `<span class="muted">Ends run ${cur ? cur.n : ""} and starts the next with whoever is on.</span></div>` : "") +
+    (live && !op.can_manage ? `<p class="muted">The leader checks people on and off. Your runs and shares show below.</p>` : "") +
+    `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
+    `<div class="ev-section-h">Runs</div>` +
+    op.runs.slice().reverse().map(r => sessionRunRow(r, op, op.can_manage)).join("") +
+    (!earlier.length ? `<p class="muted rs-note">Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>` : "") +
+    `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it. Sales and payments come next.</p>` +
+    (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
+      (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
+    `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
+      op.log.slice().reverse().map(e => `<li><span class="op-times">${esc(fmtEventTime(e.at))}</span> <b>${esc(e.actor_name)}</b> ${esc(e.text)}</li>`).join("") +
+    `</ul></details></div>`;
+  sessionTick();
+  if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
+  bindSession(op);
+}
+
+async function sessionPost(op, path, body, method = "POST") {
+  const r = await fetch(`/api/ops/${op.id}/session${path}`, { method,
+    headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || "Couldn't save that.");
+  return d;
+}
+
+function sessionFail(err) { const m = $("rs-msg"); if (m) m.textContent = err.message || String(err); }
+
+function bindSession(op) {
+  const root = $("ops-root");
+  root.querySelectorAll("[data-rs-tap]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const d = await sessionPost(op, "/tap", { action: b.dataset.rsAct, roster_id: +b.dataset.rsTap });
+      drawSession(d.view); sessionToast(d.view, d.undo);
+    } catch (err) { b.disabled = false; sessionFail(err); }
+  });
+  bindOpMemberSearch({ id: op.id, roster: [] }, "rs-add", "rs-add-hits", async did => {
+    try {
+      const d = await sessionPost(op, "/tap", { action: "on", discord_id: did });
+      drawSession(d.view); sessionToast(d.view, d.undo);
+    } catch (err) { sessionFail(err); }
+  });
+  if ($("rs-done")) $("rs-done").onclick = async () => {
+    const cur = op.runs.find(r => r.current), n = op.crew.filter(c => c.on).length;
+    if (!(await confirmDialog(`Run ${cur.n} ends now. Run ${cur.n + 1} starts with the ${n} ${n === 1 ? "person" : "people"} on.`,
+        { title: `Run ${cur.n} done?`, confirmLabel: "Run done" }))) return;
+    try { drawSession(await sessionPost(op, "/run-done")); } catch (err) { sessionFail(err); }
+  };
+  root.querySelectorAll("[data-rs-notake]").forEach(b => b.onclick = async () => {
+    try { drawSession(await sessionPost(op, `/runs/${b.dataset.rsNotake}/no-take`, { undo: !!b.dataset.undo })); }
+    catch (err) { sessionFail(err); }
+  });
+  if ($("rs-end")) $("rs-end").onclick = async () => {
+    const still = op.crew.filter(c => c.on).map(c => c.name);
+    const msg = still.length
+      ? `${still.length} ${still.length === 1 ? "person is" : "people are"} still on (${still.join(", ")}). They'll be checked out now, and the current run ends.`
+      : "The current run ends now.";
+    if (!(await confirmDialog(msg + " Its runs stay here to be sold.", { title: "End the session?", confirmLabel: "End session" }))) return;
+    try { drawSession(await sessionPost(op, "/end")); } catch (err) { sessionFail(err); }
+  };
+  if ($("rs-discard")) $("rs-discard").onclick = async () => {
+    if (!(await confirmDialog("Nothing from this session is kept.", { title: "Discard this session?", confirmLabel: "Discard", danger: true }))) return;
+    try { await sessionPost(op, "", null, "DELETE"); location.hash = "#/ops"; } catch (err) { sessionFail(err); }
+  };
+}
+
+// The 8 s toast after a tap: Undo reverses exactly that tap; Earlier… moves its
+// time back for a tap made late ("he left a while ago, I forgot").
+function sessionToast(op, u) {
+  let t = $("rs-toast");
+  if (!t) { t = document.createElement("div"); t.id = "rs-toast";
+    t.className = "lfg-undo-toast rs-toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  const verb = u.action === "on" ? (u.op === "reopen" ? "is back on (same stretch)" : "came on") : "left";
+  const hide = () => t.classList.remove("show");
+  const arm = ms => { clearTimeout(sessionToast._t); sessionToast._t = setTimeout(hide, ms); };
+  const main = () => {
+    t.innerHTML = `<span>${esc(u.name)} ${verb} at ${esc(sessHM(u.at))}</span>` +
+      `<button type="button" class="rs-tbtn" id="rs-undo">Undo</button>` +
+      (u.op !== "reopen" ? `<button type="button" class="rs-tbtn" id="rs-earlier">Earlier…</button>` : "");
+    $("rs-undo").onclick = async () => {
+      try { drawSession(await sessionPost(op, "/undo", u)); hide(); }
+      catch (err) { t.innerHTML = `<span>${esc(err.message)}</span>`; arm(5000); }
+    };
+    if ($("rs-earlier")) $("rs-earlier").onclick = picks;
+  };
+  const retime = async at => {
+    try {
+      const v = await sessionPost(op, "/retime", { stint_id: u.stint_id, edge: u.action === "on" ? "in" : "out", at });
+      drawSession(v); u.at = at; main(); arm(8000);
+    } catch (err) { t.innerHTML = `<span>${esc(err.message)}</span><button type="button" class="rs-tbtn" id="rs-back">Back</button>`;
+      $("rs-back").onclick = picks; }
+  };
+  const picks = () => {
+    clearTimeout(sessionToast._t);            // stays open while they choose
+    t.innerHTML = `<span>${esc(u.name)} ${u.action === "on" ? "came on" : "left"}</span>` +
+      [5, 15, 30, 60].map(m => `<button type="button" class="rs-tbtn" data-ago="${m}">${m} min ago</button>`).join("") +
+      `<input type="time" class="ti rs-time" id="rs-time" aria-label="Exact time"><button type="button" class="rs-tbtn" id="rs-time-go">Set</button>` +
+      `<button type="button" class="rs-tbtn" id="rs-x" aria-label="Close">✕</button>`;
+    t.querySelectorAll("[data-ago]").forEach(b => b.onclick = () => retime(sessNow() - b.dataset.ago * 60));
+    $("rs-time-go").onclick = () => {
+      const v = $("rs-time").value; if (!v) return;
+      const [h, m] = v.split(":").map(Number), d = new Date(sessNow() * 1000);
+      d.setHours(h, m, 0, 0);
+      let at = d.getTime() / 1000;
+      if (at > sessNow() + 60) at -= 86400;      // a time later than now means yesterday
+      retime(at);
+    };
+    $("rs-x").onclick = hide;
+  };
+  main();
+  t.classList.add("show");
+  arm(8000);
 }
 
 // ---------- resource manager (#/goals + #/inventory + #/blueprints) ----------

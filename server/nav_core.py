@@ -6906,6 +6906,125 @@ def plan_op_transfers(balances: dict, order: list | None = None) -> list[dict]:
     return out
 
 
+# --- repeat runs (docs/mission-profit-tracker.md §4.1–§4.4, #51) ------------
+# A session is a day of the same mission with a crew that comes and goes. The
+# leader taps people on and off; each tap writes one edge of a timed STINT
+# (in → out, out None = on right now). Runs are the stretches between "Run
+# done" taps, and who earned a share of a run is DERIVED from the stints that
+# overlap it — never a roster someone builds. Times are epoch seconds.
+
+RUN_MIN_S = 120      # on a run at least this long = one equal share of it (§4.4)
+RUN_BOUNCE_S = 120   # back ON within this of going OFF joins the two stints (§4.2)
+RUN_SKEW_S = 60      # a tap stamped this far ahead of the server clock is allowed (clamped)
+
+
+def plan_stint_tap(stints: list[dict], action: str, at: float, now: float,
+                   session_start: float, bounce_s: float = RUN_BOUNCE_S) -> dict:
+    """What one on/off tap does to ONE person's stints ({id, in_at, out_at}).
+
+    Returns {"op": "insert", "in_at"} · {"op": "reopen", "stint_id",
+    "prev_out"} (bounce merge: the last stint simply carries on) ·
+    {"op": "close", "stint_id", "out_at"} — or {"error": key, ...} with key
+    already_on | not_on | future | before_session | overlap (+ "until") |
+    before_in (+ "in_at"). `at` is the time the tap stands for: now, or an
+    earlier time picked with "Earlier…"."""
+    if at > now + RUN_SKEW_S:
+        return {"error": "future"}
+    at = min(at, now)
+    rows = sorted(stints or [], key=lambda s: s["in_at"])
+    open_ = next((s for s in rows if s.get("out_at") is None), None)
+    if action == "on":
+        if open_ is not None:
+            return {"error": "already_on"}
+        if at < session_start:
+            return {"error": "before_session"}
+        last = rows[-1] if rows else None
+        if last is not None and at < last["out_at"]:
+            return {"error": "overlap", "until": last["out_at"]}
+        if last is not None and at - last["out_at"] <= bounce_s:
+            return {"op": "reopen", "stint_id": last["id"], "prev_out": last["out_at"]}
+        return {"op": "insert", "in_at": at}
+    if action == "off":
+        if open_ is None:
+            return {"error": "not_on"}
+        if at <= open_["in_at"]:
+            return {"error": "before_in", "in_at": open_["in_at"]}
+        return {"op": "close", "stint_id": open_["id"], "out_at": at}
+    return {"error": "bad_action"}
+
+
+def plan_stint_retime(stints: list[dict], stint_id: int, edge: str, at: float,
+                      now: float, session_start: float) -> dict:
+    """Move one edge of one stint to `at` ("Earlier…" after a tap). The
+    stint must stay positive and must not run into its neighbours; nothing is
+    merged by a re-time. Returns {"ok": True, "at"} or {"error": key, ...}."""
+    if at > now + RUN_SKEW_S:
+        return {"error": "future"}
+    at = min(at, now)
+    rows = sorted(stints or [], key=lambda s: s["in_at"])
+    i = next((k for k, s in enumerate(rows) if s["id"] == stint_id), None)
+    if i is None:
+        return {"error": "unknown"}
+    s = rows[i]
+    prev_ = rows[i - 1] if i > 0 else None
+    next_ = rows[i + 1] if i + 1 < len(rows) else None
+    if edge == "in":
+        if at < session_start:
+            return {"error": "before_session"}
+        if s.get("out_at") is not None and at >= s["out_at"]:
+            return {"error": "after_out", "out_at": s["out_at"]}
+        if prev_ is not None and at < prev_["out_at"]:
+            return {"error": "overlap", "until": prev_["out_at"]}
+        return {"ok": True, "at": at}
+    if edge == "out":
+        if s.get("out_at") is None:
+            return {"error": "not_off"}
+        if at <= s["in_at"]:
+            return {"error": "before_in", "in_at": s["in_at"]}
+        if next_ is not None and at > next_["in_at"]:
+            return {"error": "overlap", "until": next_["in_at"]}
+        return {"ok": True, "at": at}
+    return {"error": "bad_edge"}
+
+
+def run_crew(stints: list[dict], run_start: float, run_end: float,
+             min_s: float = RUN_MIN_S) -> list[dict]:
+    """Who was on a run, from the session's stints ({person_id, in_at,
+    out_at}; out_at None = still on, counted up to `run_end`).
+
+    One row per person with any time on the run, in order of first arrival:
+    {person_id, seconds, share, attendance}. `share` is 1 for anyone on at
+    least `min_s` of it (the org's equal split, §4.4), else 0. `attendance`
+    is a LABEL for the record — present / late (first on more than min_s
+    after the start) / left_early (last off more than min_s before the
+    end) — and never changes the share. A person under the floor gets None."""
+    per: dict = {}
+    for s in stints or []:
+        a = max(float(s["in_at"]), run_start)
+        b = min(float(s["out_at"]) if s.get("out_at") is not None else run_end, run_end)
+        if b <= a:
+            continue
+        p = per.setdefault(s["person_id"], {"person_id": s["person_id"], "seconds": 0.0,
+                                            "first": a, "last": b})
+        p["seconds"] += b - a
+        p["first"] = min(p["first"], a)
+        p["last"] = max(p["last"], b)
+    out = []
+    for p in sorted(per.values(), key=lambda p: (p["first"], str(p["person_id"]))):
+        share = 1 if p["seconds"] >= min_s else 0
+        if not share:
+            att = None
+        elif p["first"] > run_start + min_s:
+            att = "late"
+        elif p["last"] < run_end - min_s:
+            att = "left_early"
+        else:
+            att = "present"
+        out.append({"person_id": p["person_id"], "seconds": int(round(p["seconds"])),
+                    "share": share, "attendance": att})
+    return out
+
+
 # --- fleet roster / squad organizer (#20) ----------------------------------
 # The plan (groups + assignments) is a layer over the signups. These pure helpers
 # turn the three stored lists (groups, assignments, going-signups) into the board
