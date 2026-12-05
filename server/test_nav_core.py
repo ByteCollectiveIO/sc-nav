@@ -8742,23 +8742,36 @@ class RepeatRunTests(unittest.TestCase):
         self.assertEqual(nav_core.check_stint(s, 1, T + 600, T + 600, T, T + 3000, True)["error"],
                          "before_in")
 
-    def test_anyone_present_is_paid_and_only_an_edge_overlap_is_not(self):
-        # Session 9 on dev: an 82 s run, two people checked in 10-17 s late.
+    def test_anyone_present_is_paid_however_short(self):
+        # Session 18 on dev: a 36 s run logged after the fact, two people
+        # tapped on 8 and 11 s in. All three were on it.
         st = [{"person_id": "a", "in_at": 0, "out_at": None},
-              {"person_id": "b", "in_at": 10, "out_at": None},
-              {"person_id": "c", "in_at": 17, "out_at": None},
-              {"person_id": "d", "in_at": 60, "out_at": None}]      # still checked on 22 s in: an edge
-        rows = {r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 82)}
-        self.assertEqual(rows, {"a": 1, "b": 1, "c": 1, "d": 0})
-        # A run shorter than the floor pays whoever was on for all of it.
+              {"person_id": "b", "in_at": 8, "out_at": 49},
+              {"person_id": "c", "in_at": 11, "out_at": None}]
+        self.assertEqual({r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 36)},
+                         {"a": 1, "b": 1, "c": 1})
+        # A 5 s stretch mid-run is still being there.
+        st = [{"person_id": "a", "in_at": 100, "out_at": 105}]
+        self.assertEqual(nav_core.run_crew(st, 0, 600)[0]["share"], 1)
+
+    def test_edge_slivers_are_not_on_the_run_at_all(self):
+        # Run 2 of session 18: carried over from run 1, checked off 13 s into
+        # run 2. Not on run 2 (not listed), still on run 1.
         st = [{"person_id": "a", "in_at": 0, "out_at": None},
-              {"person_id": "b", "in_at": 10, "out_at": None}]
-        self.assertEqual({r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 20)},
-                         {"a": 1, "b": 0})
-        # The floor is exactly RUN_SHARE_S on a normal run.
-        for secs, share in ((29, 0), (30, 1)):
-            st = [{"person_id": "a", "in_at": 0, "out_at": secs}]
-            self.assertEqual(nav_core.run_crew(st, 0, 600)[0]["share"], share)
+              {"person_id": "b", "in_at": 8, "out_at": 49}]
+        self.assertEqual([r["person_id"] for r in nav_core.run_crew(st, 36, 69)], ["a"])
+        self.assertEqual([r["person_id"] for r in nav_core.run_crew(st, 0, 36)], ["a", "b"])
+        # Checked off 31 s in: that's on the run.
+        st = [{"person_id": "b", "in_at": 0, "out_at": 131}]
+        self.assertEqual(len(nav_core.run_crew(st, 100, 700)), 1)
+        # Tapped on 20 s before Run done and carried on: next run's, not this one's.
+        st = [{"person_id": "d", "in_at": 580, "out_at": None}]
+        self.assertEqual(nav_core.run_crew(st, 0, 600), [])
+        # ...but on the CURRENT run (no Run done yet) they're on it.
+        self.assertEqual(len(nav_core.run_crew(st, 0, 600, ended=False)), 1)
+        # A short run: tapped on 10 s in is the start, not the end.
+        st = [{"person_id": "d", "in_at": 10, "out_at": None}]
+        self.assertEqual(len(nav_core.run_crew(st, 0, 25)), 1)
 
     def test_run_crew_equal_shares_and_labels(self):
         start, end = self.T0, self.T0 + 3600
@@ -8773,17 +8786,17 @@ class RepeatRunTests(unittest.TestCase):
         ]
         crew = {c["person_id"]: c for c in nav_core.run_crew(stints, start, end)}
         self.assertNotIn("f", crew)
+        self.assertNotIn("d", crew)
         self.assertEqual({k: v["share"] for k, v in crew.items()},
-                         {"a": 1, "b": 1, "c": 1, "d": 0, "e": 1})
+                         {"a": 1, "b": 1, "c": 1, "e": 1})
         self.assertEqual(crew["a"]["attendance"], "present")
         self.assertEqual(crew["b"]["attendance"], "late")
         self.assertEqual(crew["c"]["attendance"], "left_early")
-        self.assertIsNone(crew["d"]["attendance"])
         self.assertEqual(crew["a"]["seconds"], 3600)
         self.assertEqual(crew["e"]["seconds"], 35)
         # Rows come in order of first arrival on the run.
         self.assertEqual([c["person_id"] for c in nav_core.run_crew(stints, start, end)],
-                         ["a", "c", "e", "b", "d"])
+                         ["a", "c", "e", "b"])
 
 
 class SessionSplitTests(unittest.TestCase):

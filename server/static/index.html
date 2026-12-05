@@ -3290,7 +3290,10 @@
   .rs-loot-list li > span:first-child { flex: 1; }
   .rs-loot-list li.sold b { color: var(--dim); font-weight: normal; }
   .rs-loot-acts { display: inline-flex; gap: 2px; }
-  .rs-loot-form #rs-l-item { flex: 1 1 200px; min-width: 160px; }
+  .rs-loot-form .rs-l-pick { flex: 1 1 200px; min-width: 160px; }
+  .rs-loot-form .rs-l-pick #rs-l-item { width: 100%; }
+  .rs-l-hint { font-size: 12px; margin: 4px 0 0; }
+  .rs-l-hint:empty { display: none; }
   .rs-loot-form #rs-l-qty { flex: 0 0 120px; min-width: 0; }
   .rs-loot-form #rs-l-unit { flex: 0 0 auto; min-width: 0; }
   .rs-loot-form #rs-l-who, .rs-loot-form #rs-l-run { flex: 0 1 auto; min-width: 0; }
@@ -18689,7 +18692,7 @@ function sessionChip(c, manage, runStart = 0) {
 // Who was on a run and whether it earned them a share (derived server-side).
 function sessionRunCrew(r, guests = new Set()) {
   return r.crew.length ? `<table class="op-share-t rs-crew"><tbody>` + r.crew.map(c =>
-      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 30 s"}</td>` +
+      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${esc(OP_ATT_WORD[c.attendance] || c.attendance || "")}</td>` +
       `<td class="num">${sessDur(c.seconds)}</td><td>${c.share ? "1 share" : `<span class="muted">no share</span>`}</td></tr>`).join("") + `</tbody></table>`
     : `<p class="muted">Nobody ${r.current ? "is" : "was"} on.</p>`;
 }
@@ -18918,14 +18921,15 @@ function sessionLootForm(op, runId, line, again) {
   const src = line || again;                       // editing, or "same again"
   const holder = src ? src.holder_roster : (last.holder ?? me ?? (lead && lead.roster_id));
   const unit = src ? src.unit : (last.unit || "scu");
-  const items = [...new Set(op.runs.flatMap(r => (r.loot || []).map(x => x.item)))];
   const runs = op.runs.filter(r => !r.no_take).slice().reverse();
   box.innerHTML = `<div class="ev-form-card rs-sale rs-loot-form"><div class="ev-section-h">${line ? "Change loot" : "Log loot"}</div>` +
     `<div class="op-quick-row">` +
     `<input id="rs-l-qty" class="ti" type="number" min="0" step="any" placeholder="How much" aria-label="How much" value="${src ? src.qty : ""}">` +
     `<select id="rs-l-unit" class="ti" aria-label="Unit"><option value="scu"${unit === "scu" ? " selected" : ""}>SCU</option><option value="pcs"${unit === "pcs" ? " selected" : ""}>pieces</option></select>` +
-    `<input id="rs-l-item" class="ti" maxlength="60" list="rs-l-items" placeholder="What, e.g. Gold" aria-label="What it is" value="${esc(src ? src.item : (last.item || ""))}">` +
-    `<datalist id="rs-l-items">${items.map(i => `<option value="${esc(i)}">`).join("")}</datalist></div>` +
+    // The org's item list (the same picker as inventory and goals), so the
+    // same cargo has one name across runs and apps. Free text still saves.
+    `<div class="poi-pick rs-l-pick"><input id="rs-l-item" class="ti" maxlength="60" autocomplete="off" placeholder="What, e.g. Gold" aria-label="What it is" value="${esc(src ? src.item : (last.item || ""))}"></div></div>` +
+    `<p class="muted rs-l-hint" id="rs-l-hint"></p>` +
     `<div class="op-quick-row"><label class="rs-s-lab">ship <select id="rs-l-who" class="ti" aria-label="Whose ship it's in"><option value="">not set</option>` +
       op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === holder ? " selected" : ""}>${esc(c.name)}'s ship</option>`).join("") + `</select></label>` +
     `<label class="rs-s-lab">from <select id="rs-l-run" class="ti" aria-label="Which run">` +
@@ -18933,12 +18937,38 @@ function sessionLootForm(op, runId, line, again) {
     `<input id="rs-l-note" class="ti" maxlength="120" placeholder="Note (optional)" aria-label="Note" value="${esc(line && line.note ? line.note : "")}">` +
     `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-l-save">Save</button>` +
     `<button type="button" class="ev-btn" id="rs-l-cancel">Cancel</button><span class="muted" id="rs-l-msg" role="status"></span></div></div>`;
+  const itemIn = $("rs-l-item"), hint = $("rs-l-hint");
+  attachCatalogPicker(itemIn.parentElement, it => {
+    $("rs-l-unit").value = String(it.unit || "").toUpperCase() === "SCU" ? "scu" : "pcs";
+    hint.textContent = "";
+  });
+  // Steer to known names: a typed name that matches a list item (any case)
+  // snaps to it; anything else saves as typed, with a nudge to the list.
+  let typed = false;
+  itemIn.addEventListener("input", () => { typed = true; hint.textContent = ""; });
+  itemIn.addEventListener("blur", async () => {
+    const v = itemIn.value.trim();
+    if (!typed || !v || itemIn.dataset.itemId) return;
+    try {
+      const hits = ((await fetch(`/api/catalog?q=${encodeURIComponent(v)}`).then(r => r.json())) || {}).items || [];
+      const same = hits.find(h => h.name.toLowerCase() === v.toLowerCase());
+      if (same) {
+        itemIn.value = same.name; itemIn.dataset.itemId = same.item_id;
+        $("rs-l-unit").value = String(same.unit || "").toUpperCase() === "SCU" ? "scu" : "pcs";
+      } else if (itemIn.value.trim() === v) {
+        hint.textContent = hits.length
+          ? `“${v}” isn't on the item list. Pick a match from the list to keep names the same, or keep it as typed.`
+          : `“${v}” isn't on the item list. It saves as typed.`;
+      }
+    } catch {}
+  });
   // Logging the same cargo again takes one number: the item is remembered.
   // What's it? first; once an item is remembered, logging more of it is one number.
   if (again) $("rs-l-save").focus();
   else (line || last.item ? $("rs-l-qty") : $("rs-l-item")).focus();
   box.querySelectorAll("input").forEach(i => i.addEventListener("keydown", e => {
-    if (e.key === "Enter") { e.preventDefault(); $("rs-l-save").click(); }
+    // The item picker uses Enter to pick a suggestion; that one doesn't save.
+    if (e.key === "Enter" && !e.defaultPrevented) { e.preventDefault(); $("rs-l-save").click(); }
   }));
   $("rs-l-cancel").onclick = () => { box.innerHTML = ""; };
   $("rs-l-save").onclick = async () => {

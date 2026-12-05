@@ -13126,7 +13126,7 @@ def _session_runs(sid: int, now: float, names: dict, stints: list[dict] | None =
     for n, run in enumerate(db.list_session_runs(sid), start=1):
         start = _epoch(run.get("started_at")) or now
         end = _epoch(run.get("ended_at"))
-        rows = nav_core.run_crew(flat, start, end if end is not None else now)
+        rows = nav_core.run_crew(flat, start, end if end is not None else now, ended=end is not None)
         runs.append({
             "id": run["id"], "n": n, "current": run["phase"] == "live",
             "started_at": start, "ended_at": end,
