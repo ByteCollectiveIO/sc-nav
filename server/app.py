@@ -3628,6 +3628,10 @@ async def market_sweep_loop():
             await _intel_rfi_nudges()
         except Exception as exc:
             print(f"[sc-nav] intel nudge error: {exc}")
+        try:     # repeat-runs sessions idle 12 h end themselves (#51 slice 3)
+            await _session_idle_sweep()
+        except Exception as exc:
+            print(f"[sc-nav] session idle sweep error: {exc}")
         global _intel_sweep_at
         if time.monotonic() - _intel_sweep_at > 3600:
             _intel_sweep_at = time.monotonic()
@@ -11289,8 +11293,20 @@ def _op_log_text(e: dict) -> str:
                 else f"marked run #{p.get('n')} No take (nothing to split)")
     if k == "session_end":
         n = p.get("checked_out", 0)
-        return "ended the session" + (
-            f" and checked out {n} {'person' if n == 1 else 'people'}" if n else "")
+        out = (f" and checked out {n} {'person' if n == 1 else 'people'}" if n else "")
+        if p.get("idle_h"):
+            return (f"ended the session after {p['idle_h']} h with no activity{out}"
+                    f" at its last activity, {_hhmm(p['at'])}")
+        return "ended the session" + out
+    if k in ("stint_add", "stint_edit", "stint_delete"):
+        def span(x):
+            return (f"{_hhmm(x['in'])}–{_hhmm(x['out']) if x.get('out') else 'still on'}"
+                    if x else "")
+        if k == "stint_add":
+            return f"added a stretch for {p.get('name')}: {span(p.get('to'))}"
+        if k == "stint_delete":
+            return f"deleted {p.get('name')}'s stretch {span(p.get('from'))}"
+        return f"changed {p.get('name')}'s stretch {span(p.get('from'))} → {span(p.get('to'))}"
     if k == "created":
         return (f"opened the op from the event (roster: {p.get('seeded', 0)})"
                 if p.get("event_id") else "opened the op"
@@ -13126,6 +13142,9 @@ def _session_view(op: dict, user: dict) -> dict:
         crew.append({"roster_id": r["id"], "discord_id": r.get("discord_id"),
                      "name": names[r["id"]], "on": open_ is not None,
                      "since": (open_["in_at"] if open_ else (last or {}).get("out_at")),
+                     # On 4 h straight with no tap: a quiet "still on?" (§4.2).
+                     "check": bool(open_ and now - max(open_["in_at"], open_["edited_at"])
+                                   >= _SESSION_STILL_ON_S),
                      "stint_id": (open_ or last or {}).get("id"),
                      "is_me": r.get("discord_id") == user["id"]})
     runs = _session_runs(sid, now, names, stints)
@@ -13139,6 +13158,8 @@ def _session_view(op: dict, user: dict) -> dict:
         "min_share_s": nav_core.RUN_MIN_S, "bounce_s": nav_core.RUN_BOUNCE_S,
         "fresh_s": _SESSION_FRESH_S,
         "crew": crew, "runs": runs, "money": money, "my_todo": money["my_todo"],
+        "stints": [{"id": x["id"], "roster_id": x["roster_id"], "in_at": x["in_at"],
+                    "out_at": x["out_at"]} for x in stints],
         "can_discard": (_op_can_manage(op, user) and op["phase"] == "live"
                         and len(runs) == 1),
         "log": [{"id": e["id"], "at": e["created_at"], "kind": e["kind"],
@@ -13261,6 +13282,114 @@ async def session_retime(op_id: int, body: SessionRetimeIn,
     return _session_view(db.get_op(op_id), user)
 
 
+class SessionStintIn(BaseModel):
+    """A stretch on the timeline (epoch seconds). out_at None = still on."""
+    roster_id: int | None = None          # new stretches only
+    in_at: float = Field(ge=0, le=1e11)
+    out_at: float | None = Field(default=None, ge=0, le=1e11)
+    reason: str | None = Field(default=None, max_length=_OP_REASON_MAX)
+
+
+def _session_edit_bounds(op: dict, now: float) -> tuple:
+    """(start, limit, allow_open) for a timeline edit: while live, up to now
+    and the latest stretch may stay open; once ended, up to the end."""
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="this session is closed")
+    live = op["phase"] == "live"
+    limit = now if live else (_epoch(op.get("ended_at")) or now)
+    return _session_start(op, now), limit, live
+
+
+def _stint_span(x: dict | None) -> dict | None:
+    return {"in": x["in_at"], "out": x.get("out_at")} if x else None
+
+
+def _check_stint_or_409(mine, stint_id, body, op, now) -> None:
+    start, limit, allow_open = _session_edit_bounds(op, now)
+    res = nav_core.check_stint(mine, stint_id, body.in_at, body.out_at, start, limit, allow_open)
+    if "error" not in res:
+        return
+    k = res["error"]
+    if k == "overlap":
+        msg = "that runs into another of their stretches (see the timeline)"
+    elif k == "future":
+        msg = "that's later than " + ("now" if allow_open else "the session ended")
+    elif k == "needs_out":
+        msg = "the session has ended — give the stretch an end time"
+    elif k == "not_latest":
+        msg = "only their latest stretch can still be on"
+    elif k == "before_in":
+        msg = "the end has to be after the start"
+    else:
+        msg = _TAP_ERRORS.get(k, "can't do that")
+    raise HTTPException(status_code=409, detail=msg)
+
+
+@app.post("/api/ops/{op_id}/session/stints")
+async def session_add_stint(op_id: int, body: SessionStintIn,
+                            user: dict = Depends(require_session)):
+    """Add a stretch someone forgot to tap (the timeline, §4.2). Logged."""
+    op = _require_session_op(op_id, user)
+    now = time.time()
+    if body.roster_id is None:
+        raise HTTPException(status_code=400, detail="whose stretch is it?")
+    row = _roster_row_of(op_id, body.roster_id)
+    mine = [x for x in db.list_op_stints(op_id) if x["roster_id"] == row["id"]]
+    _check_stint_or_409(mine, None, body, op, now)
+    sid = db.add_op_stint(op_id, row["id"], body.in_at, user["id"], now)
+    if body.out_at is not None:
+        db.set_op_stint_edge(sid, "out", body.out_at, user["id"], now)
+    _op_log(op_id, user, "stint_add", {"name": _op_row_name(row), "stint_id": sid,
+                                       "to": {"in": body.in_at, "out": body.out_at}},
+            (body.reason or "").strip() or None)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.put("/api/ops/{op_id}/session/stints/{stint_id}")
+async def session_edit_stint(op_id: int, stint_id: int, body: SessionStintIn,
+                             user: dict = Depends(require_session)):
+    """Fix one stretch's start and end from the timeline (§4.2), any time
+    before the session is closed. Logged old → new. Shares re-derive, so
+    only payments nobody has marked re-plan."""
+    op = _require_session_op(op_id, user)
+    now = time.time()
+    st = db.get_op_stint(stint_id)
+    if st is None or st["session_id"] != op_id:
+        raise HTTPException(status_code=404, detail="unknown stretch")
+    mine = [x for x in db.list_op_stints(op_id) if x["roster_id"] == st["roster_id"]]
+    _check_stint_or_409(mine, stint_id, body, op, now)
+    if (body.in_at, body.out_at) == (st["in_at"], st["out_at"]):
+        return _session_view(op, user)
+    db.set_op_stint_edge(stint_id, "in", body.in_at, None, now)
+    db.set_op_stint_edge(stint_id, "out", body.out_at, user["id"] if body.out_at else None, now)
+    row = db.get_op_roster_row(st["roster_id"]) or {}
+    _op_log(op_id, user, "stint_edit", {"name": _op_row_name(row) if row else "?",
+                                        "stint_id": stint_id, "from": _stint_span(st),
+                                        "to": {"in": body.in_at, "out": body.out_at}},
+            (body.reason or "").strip() or None)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.delete("/api/ops/{op_id}/session/stints/{stint_id}")
+async def session_delete_stint(op_id: int, stint_id: int, reason: str | None = None,
+                               user: dict = Depends(require_session)):
+    """Delete a stretch that shouldn't be there (logged, with its times)."""
+    op = _require_session_op(op_id, user)
+    _session_edit_bounds(op, time.time())
+    st = db.get_op_stint(stint_id)
+    if st is None or st["session_id"] != op_id:
+        raise HTTPException(status_code=404, detail="unknown stretch")
+    db.delete_op_stint(stint_id)
+    row = db.get_op_roster_row(st["roster_id"]) or {}
+    _op_log(op_id, user, "stint_delete", {"name": _op_row_name(row) if row else "?",
+                                          "stint_id": stint_id, "from": _stint_span(st)},
+            ((reason or "").strip()[:_OP_REASON_MAX]) or None)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
 @app.post("/api/ops/{op_id}/session/run-done")
 async def session_run_done(op_id: int, user: dict = Depends(require_session)):
     """End the current run and start the next one at the same instant with
@@ -13326,15 +13455,23 @@ async def session_end(op_id: int, user: dict = Depends(require_session)):
     where its runs wait to be sold (slice 2)."""
     op = _require_session_op(op_id, user)
     _require_session_open(op)
+    await _end_session(op, time.time(), user)
+    return _session_view(db.get_op(op_id), user)
+
+
+async def _end_session(op: dict, end: float, user: dict | None, idle: bool = False) -> None:
+    """Check everyone still on out at `end`, end (or drop) the current run,
+    and move the session to Settling. `user` None = the idle sweep."""
+    op_id = op["id"]
     now = time.time()
-    at = _iso_at(now)
-    n = db.close_open_stints(op_id, now, user["id"], now)
+    at = _iso_at(end)
+    n = db.close_open_stints(op_id, end, user["id"] if user else "system", now)
     cur = _session_current_run(op_id)
     dropped = False
     if cur is not None:
         flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
                 for x in db.list_op_stints(op_id)]
-        crew = nav_core.run_crew(flat, _epoch(cur.get("started_at")) or now, now)
+        crew = nav_core.run_crew(flat, _epoch(cur.get("started_at")) or end, end)
         if not any(c["share"] for c in crew) and len(db.list_session_runs(op_id)) > 1:
             # "Run done" then "End session" leaves a run nobody earned a share
             # of yet; it isn't a run, so it doesn't go on the record.
@@ -13343,9 +13480,43 @@ async def session_end(op_id: int, user: dict = Depends(require_session)):
         else:
             db.update_op(cur["id"], {"phase": "settle", "ended_at": at}, at)
     db.update_op(op_id, {"phase": "settle", "ended_at": at}, at)
-    _op_log(op_id, user, "session_end", {"checked_out": n, "dropped_empty_run": dropped})
+    _op_log(op_id, user, "session_end", {"checked_out": n, "dropped_empty_run": dropped,
+                                         **({"idle_h": _SESSION_IDLE_S // 3600, "at": end}
+                                            if idle else {})})
     await _op_changed(op_id)
-    return _session_view(db.get_op(op_id), user)
+
+
+_SESSION_IDLE_S = 12 * 3600          # a session with no activity this long ends itself (§4.2)
+_SESSION_STILL_ON_S = 4 * 3600       # on this long with no tap = a quiet "still on?" (§4.2)
+
+
+def _session_last_activity(op: dict) -> float:
+    """The last thing that happened in a session: a tap (any stint edge or
+    write), a run boundary or anything logged. The idle sweep checks people out HERE, not 12 h
+    later, so nobody accrues a night of presence."""
+    marks = [_epoch(op.get("started_at")) or 0.0]
+    for x in db.list_op_stints(op["id"]):
+        marks += [x["in_at"], x["edited_at"]] + ([x["out_at"]] if x["out_at"] else [])
+    for r in db.list_session_runs(op["id"]):
+        marks += [t for t in (_epoch(r.get("started_at")), _epoch(r.get("ended_at"))) if t]
+    # Anything else logged (a sale, a payment, an edit) is activity too.
+    marks += [t for t in (_epoch(e.get("created_at")) for e in db.list_op_log(op["id"])) if t]
+    return max(marks)
+
+
+async def _session_idle_sweep() -> int:
+    """End every live session idle for 12 h, at its last activity. Rides the
+    minute sweep loop; returns how many it ended."""
+    now = time.time()
+    n = 0
+    for op in db.list_ops("active", limit=500):
+        if op.get("kind") != "session" or op["phase"] != "live":
+            continue
+        last = _session_last_activity(op)
+        if now - last >= _SESSION_IDLE_S:
+            await _end_session(op, last, None, idle=True)
+            n += 1
+    return n
 
 
 @app.delete("/api/ops/{op_id}/session")

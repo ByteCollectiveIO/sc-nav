@@ -18502,3 +18502,126 @@ class NotifyForumTests(unittest.TestCase):
         # A new webhook URL forgets it was a forum.
         notify.set_webhook("intel", _GOOD_WEBHOOK)
         self.assertFalse(notify.is_forum("intel"))
+
+
+class RepeatRunsTimelineApiTests(_RepeatRunsHarness):
+    """docs/mission-profit-tracker.md §4.2 (#51 slice 3): the timeline's
+    stretch edits, the idle auto-close and the "still on?" marker."""
+
+    _two_runs = RepeatRunsMoneyApiTests._two_runs
+    _sale = RepeatRunsMoneyApiTests._sale
+    _planned = RepeatRunsMoneyApiTests._planned
+
+    def _stints(self, v, name):
+        rid = self._person(v, name)["roster_id"]
+        return [x for x in v["stints"] if x["roster_id"] == rid]
+
+    def _edit(self, sid, stint_id, code=200, **kw):
+        r = self.client.put(f"/api/ops/{sid}/session/stints/{stint_id}", json=kw)
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def test_fix_a_stretch_reshapes_shares_and_logs_old_to_new(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self.client.get(f"/api/ops/{sid}").json()
+        rook = self._stints(v, "Rook")[0]
+        # Rook actually joined at the start of run 1: move the start back.
+        v = self._edit(sid, rook["id"], in_at=v["started_at"] + 60, out_at=None,
+                       reason="was on from the start")
+        self.assertEqual(self._stints(v, "Rook")[0]["in_at"], v["started_at"] + 60)
+        run1 = next(r for r in v["runs"] if r["id"] == r1)
+        self.assertEqual(run1["shares"], 3)
+        entry = next(e for e in v["log"] if "changed Rook's stretch" in e["text"])
+        self.assertIn("still on", entry["text"])
+        self.assertEqual(entry["reason"], "was on from the start")
+        # It can't overlap their own other stretch or go past now.
+        vex = self._stints(v, "Vex")[0]
+        self._edit(sid, vex["id"], 409, in_at=vex["in_at"], out_at=self.now + 600)
+
+    def test_add_and_delete_a_forgotten_stretch(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self.client.get(f"/api/ops/{sid}").json()
+        t0 = v["started_at"]
+        # Rook was also on for a while during run 1 and nobody tapped it.
+        r = self.client.post(f"/api/ops/{sid}/session/stints",
+                             json={"roster_id": crew["Rook"], "in_at": t0 + 100, "out_at": t0 + 700})
+        self.assertEqual(r.status_code, 200, r.text)
+        v = r.json()
+        self.assertEqual(len(self._stints(v, "Rook")), 2)
+        self.assertEqual(next(x for x in v["runs"] if x["id"] == r1)["shares"], 3)
+        # Overlapping their other stretch is refused, and before the session too.
+        r = self.client.post(f"/api/ops/{sid}/session/stints",
+                             json={"roster_id": crew["Rook"], "in_at": t0 + 600, "out_at": t0 + 1000})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("runs into another of their stretches", r.json()["detail"])
+        r = self.client.post(f"/api/ops/{sid}/session/stints",
+                             json={"roster_id": crew["Rook"], "in_at": t0 - 600, "out_at": t0 + 10})
+        self.assertEqual(r.status_code, 409, r.text)
+        # Delete it again: logged with its times.
+        added = min(self._stints(v, "Rook"), key=lambda x: x["in_at"])
+        r = self.client.delete(f"/api/ops/{sid}/session/stints/{added['id']}?reason=typo")
+        self.assertEqual(r.status_code, 200, r.text)
+        v = r.json()
+        self.assertEqual(len(self._stints(v, "Rook")), 1)
+        self.assertTrue(any("deleted Rook's stretch" in e["text"] for e in v["log"]))
+
+    def test_an_edit_replans_only_unmarked_payments(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self._sale(sid, kind="income", amount=900, roster_id=crew["Kestrel"], runs=[r1, r2])
+        vex_tx = next(t for t in v["money"]["transfers"] if t["to_name"] == "Vex")
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"from_roster": vex_tx["from_roster"], "to_roster": vex_tx["to_roster"],
+                                   "amount": vex_tx["amount"], "action": "sent"})
+        self.assertEqual(r.status_code, 200, r.text)
+        # Rook was really on run 1 too: their share grows, Vex's marked payment stays.
+        rook = self._stints(r.json(), "Rook")[0]
+        v = self._edit(sid, rook["id"], in_at=r.json()["started_at"] + 60, out_at=None)
+        stored = [t for t in v["money"]["transfers"] if t["stored"]]
+        self.assertEqual([(t["to_name"], t["amount"]) for t in stored], [("Vex", 375)])
+        # Each run is now 450 ÷ 3: Vex is owed 300 and was sent 375, so the 75
+        # over goes on to Rook, who gets 300 in all.
+        self.assertEqual(self._planned(v), [("Kestrel", "Rook", 225), ("Vex", "Rook", 75)])
+
+    def test_an_ended_session_needs_an_end_time_and_a_closed_one_is_frozen(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self.client.post(f"/api/ops/{sid}/session/end").json()
+        vex = self._stints(v, "Vex")[0]
+        self._edit(sid, vex["id"], 409, in_at=vex["in_at"], out_at=None)
+        self._edit(sid, vex["id"], 409, in_at=vex["in_at"], out_at=v["ended_at"] + 600)
+        v = self._edit(sid, vex["id"], in_at=vex["in_at"], out_at=vex["out_at"] - 300)
+        self.assertEqual(self._stints(v, "Vex")[0]["out_at"], vex["out_at"] - 300)
+
+    def test_idle_twelve_hours_ends_the_session_at_the_last_activity(self):
+        v = self._start()
+        sid = v["id"]
+        self.now += 60
+        self._tap(sid, "on", discord_id="2")
+        last = self.now
+        self.now += 11 * 3600
+        asyncio.run(app._session_idle_sweep())
+        self.assertEqual(self.client.get(f"/api/ops/{sid}").json()["phase"], "live")
+        self.now = last + 12 * 3600 + 5
+        self.assertEqual(asyncio.run(app._session_idle_sweep()), 1)
+        v = self.client.get(f"/api/ops/{sid}").json()
+        self.assertEqual(v["phase"], "settle")
+        self.assertAlmostEqual(v["ended_at"], last, delta=1)
+        self.assertTrue(all(x["out_at"] is not None and x["out_at"] <= last + 1 for x in v["stints"]))
+        self.assertTrue(any("12 h with no activity" in e["text"] for e in v["log"]))
+
+    def test_still_on_marker_after_four_hours_without_a_tap(self):
+        v = self._start()
+        sid = v["id"]
+        self.now += 60
+        self._tap(sid, "on", discord_id="2")
+        self.now += 4 * 3600 - 120
+        v = self.client.get(f"/api/ops/{sid}").json()
+        self.assertFalse(self._person(v, "Vex")["check"])
+        self.now += 120
+        v = self.client.get(f"/api/ops/{sid}").json()
+        self.assertTrue(self._person(v, "Vex")["check"])
+        self.assertTrue(self._person(v, "Kestrel")["check"])
+        # A tap (off and back on) clears it.
+        self._tap(sid, "off", roster_id=self._person(v, "Vex")["roster_id"])
+        self.now += 600
+        v = self._tap(sid, "on", roster_id=self._person(v, "Vex")["roster_id"])["view"]
+        self.assertFalse(self._person(v, "Vex")["check"])

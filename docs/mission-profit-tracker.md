@@ -1,6 +1,6 @@
 # Repeat runs: a light profit tracker on top of Ops — design (open questions)
 
-Status: 🚧 **slices 1–2 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
+Status: 🚧 **slices 1–3 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
 equal split, no leadership cut, org members only, loot sold after the run,
 payouts both during and at the end. A short round 2 of questions is in §9.1.
 Backlog #51. Builds on [event-operations.md](event-operations.md) (Ops); read
@@ -507,6 +507,32 @@ Slice 2 (sales + the payment list):
 - Leader's own share: nothing special was needed. Whoever holds a sale keeps
   their own share and the plan only sends the rest.
 
+Slice 3 (timeline + loose ends):
+
+- **Timeline** under Runs: one bar per person, run starts as dashed lines,
+  an open stretch fades out at "now". It's collapsed while the session is
+  live and open once it has ended. Tap a bar to fix its start/end (typed to
+  the minute; the stored seconds are kept when a minute is unchanged) or
+  delete it; **+** adds a stretch nobody tapped. Routes
+  `POST /session/stints`, `PUT|DELETE /session/stints/{id}`; rules in
+  `nav_core.check_stint` (not before the start, not past now or the end,
+  no overlap with their own stretches, only their latest may stay open and
+  only while live). Each is logged old → new with an optional reason, and
+  the session log now shows reasons.
+- Edits are allowed until the session is **closed**, including after it
+  ends. Shares re-derive and only unmarked payments re-plan; the editor
+  says so when any payment is marked. A marked payment that turns out too
+  big comes back as a correction, as in Ops.
+- **Forgotten check-outs:** the End session confirm already names who is
+  still on (slice 1). **Idle auto-close** rides the minute sweep loop
+  (`_session_idle_sweep`): 12 h with no activity (a tap, a stint edit, a
+  run boundary or anything logged, like a sale) ends the session AT the
+  last activity, via the same `_end_session` as the button.
+- **"Still on?"**: a crew chip on 4 h with no tap or edit shows a quiet
+  dashed "still on?" tag (`check` on the chip). It's a hint only.
+- Errors that quote times are built in the browser (local time); the
+  server's 409 doesn't quote times, since its clock is UTC.
+
 ## 7. Settled calls this design inherits (don't undo)
 
 - Received counts; Sent alone never closes a payment.
@@ -526,7 +552,7 @@ Slice 2 (sales + the payment list):
    payment list (owed − paid), Pay now for sold runs, leader's own share
    auto-settled, session page with the per-person rollup. This is the core
    of "paid both during and at the end".
-3. **Timeline + loose ends.** Timeline view with stint editing, forgotten
+3. ✅ **Timeline + loose ends** (built 2026-12-05; self check-in still waits on R6). Timeline view with stint editing, forgotten
    check-outs, idle auto-close, "still on?" markers, self check-in (if R6
    says yes).
 4. **Proof + receipts.** Screenshot attachment on a payment, Attested vs

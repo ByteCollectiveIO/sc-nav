@@ -8715,6 +8715,33 @@ class RepeatRunTests(unittest.TestCase):
         self.assertEqual(nav_core.plan_stint_retime(s, 9, "in", self.T0, now, self.T0)["error"],
                          "unknown")
 
+    def test_check_stint_for_the_timeline(self):
+        T = self.T0
+        s = [{"id": 1, "in_at": T, "out_at": T + 600},
+             {"id": 2, "in_at": T + 1200, "out_at": None}]
+        ok = {"ok": True}
+        # Moving the first stretch inside its gap is fine; into the next isn't.
+        self.assertEqual(nav_core.check_stint(s, 1, T, T + 1000, T, T + 3000, True), ok)
+        self.assertEqual(nav_core.check_stint(s, 1, T, T + 1300, T, T + 3000, True)["error"],
+                         "overlap")
+        # A forgotten stretch added between them.
+        self.assertEqual(nav_core.check_stint(s, None, T + 700, T + 1100, T, T + 3000, True), ok)
+        self.assertEqual(nav_core.check_stint(s, None, T + 500, T + 700, T, T + 3000, True)["error"],
+                         "overlap")
+        # Only the latest stretch may stay open, and only while the session runs.
+        self.assertEqual(nav_core.check_stint(s, 1, T, None, T, T + 3000, True)["error"],
+                         "not_latest")
+        self.assertEqual(nav_core.check_stint(s, 2, T + 1200, None, T, T + 3000, False)["error"],
+                         "needs_out")
+        self.assertEqual(nav_core.check_stint(s, 2, T + 1200, None, T, T + 3000, True), ok)
+        # Bounds: before the session, after the limit, inside out.
+        self.assertEqual(nav_core.check_stint(s, None, T - 1, T + 5, T, T + 3000, True)["error"],
+                         "before_session")
+        self.assertEqual(nav_core.check_stint(s, 2, T + 1200, T + 9000, T, T + 3000, True)["error"],
+                         "future")
+        self.assertEqual(nav_core.check_stint(s, 1, T + 600, T + 600, T, T + 3000, True)["error"],
+                         "before_in")
+
     def test_run_crew_equal_shares_and_labels(self):
         start, end = self.T0, self.T0 + 3600
         stints = [

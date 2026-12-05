@@ -6987,6 +6987,35 @@ def plan_stint_retime(stints: list[dict], stint_id: int, edge: str, at: float,
     return {"error": "bad_edge"}
 
 
+def check_stint(stints: list[dict], stint_id, in_at: float, out_at: float | None,
+                session_start: float, limit: float, allow_open: bool) -> dict:
+    """Validate one stint (new: stint_id None, or an edit of `stint_id`)
+    against the same person's other stints — the timeline's fix-it-later
+    edit (docs/mission-profit-tracker.md §4.2). `limit` = the latest time it
+    may reach (now, or when the session ended). out_at None = still on, only
+    allowed while the session runs and only for their latest stretch.
+    Returns {"ok": True} or {"error": key, ...}: before_session · future ·
+    before_in (+in_at) · needs_out · not_latest · overlap (+from, +until)."""
+    if in_at < session_start:
+        return {"error": "before_session"}
+    if in_at > limit + RUN_SKEW_S or (out_at is not None and out_at > limit + RUN_SKEW_S):
+        return {"error": "future"}
+    if out_at is not None and out_at <= in_at:
+        return {"error": "before_in", "in_at": in_at}
+    others = [s for s in stints or [] if s["id"] != stint_id]
+    if out_at is None:
+        if not allow_open:
+            return {"error": "needs_out"}
+        if any(s["in_at"] >= in_at or s.get("out_at") is None for s in others):
+            return {"error": "not_latest"}
+    end = out_at if out_at is not None else float("inf")
+    for s in sorted(others, key=lambda x: x["in_at"]):
+        s_end = s["out_at"] if s.get("out_at") is not None else float("inf")
+        if in_at < s_end and end > s["in_at"]:
+            return {"error": "overlap", "from": s["in_at"], "until": s.get("out_at")}
+    return {"ok": True}
+
+
 def run_crew(stints: list[dict], run_start: float, run_end: float,
              min_s: float = RUN_MIN_S) -> list[dict]:
     """Who was on a run, from the session's stints ({person_id, in_at,
