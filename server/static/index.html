@@ -3228,13 +3228,11 @@
   .rs-s-run input[type=checkbox] { accent-color: var(--accent); }
   .rs-s-part { width: 120px; padding: 4px 8px; }
   #rs-s-note { width: 100%; margin: 6px 0 2px; }
-  #rs-money .op-ledger + .ev-section-h, #rs-money .op-split-wrap + .ev-section-h,
-  #rs-money .muted + .ev-section-h { margin-top: 18px; }
   .rs-run-body { padding: 6px 0 2px 2.2em; }
   .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
   .rs-note { font-size: 12px; margin-top: 10px; }
-  .rs-end { display: flex; gap: 8px; margin-top: 14px; }
-  .rs-undo-run { margin-left: auto; color: var(--dim); }
+  .rs-end { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .rs-end .muted { font-size: 12px; }
   .op-t-opt { color: var(--dim); }
   .rs-paybtn { margin-left: 4px; padding: 0 6px; color: var(--dim); }
   .rs-fixed { margin-left: 4px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent);
@@ -3244,8 +3242,49 @@
   .rs-pay-err { display: block; color: var(--bad); font-size: 12px; text-align: right; }
   .rs-pay-err:empty { display: none; }
   .rs-pay-other { width: auto; margin-left: 8px; padding: 3px 6px; font-size: 12px; }
-  .rs-now { border: 1px solid var(--border); border-radius: 6px; padding: 4px 14px 10px; margin: 10px 0 14px; }
-  .rs-sub-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 4px; }
+  /* The session page is four panels on the hull, not one surface (2026-12-05
+     critique): THIS RUN (accent edge = live) · RUNS · MONEY · RECORD. */
+  .rs { display: flex; flex-direction: column; gap: 18px; }
+  .rs-sec { padding: 14px 16px 16px; }
+  .rs-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rs-h { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--text); }
+  .rs-live { border-color: var(--accent); }
+  .rs-live .rs-h { color: var(--accent); }
+  .rs-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+  .rs-sub-h { font-size: 11px; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 16px 0 6px; }
+  .rs-loot-h { margin-top: 16px; }
+  .rs-loot-h .rs-sub-h { margin: 0; }
+  .rs-live .rs-loot-list { margin-top: 8px; }
+  .rs-note-top { margin: 2px 0 0; }
+  .rs-undo-line { font-size: 12px; margin: 14px 0 0; }
+  .rs-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer;
+    text-decoration: underline; text-underline-offset: 3px; }
+  .rs-link:hover { color: var(--text); }
+  .rs-nw { white-space: nowrap; }
+  .rs-you { margin-top: 12px; }
+  .rs-you .readout .value, .rs-you .readout.primary .value { font-size: 30px; }
+  #rs-money .rs-money-ro { margin: 10px 0 12px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  #rs-money .rs-money-ro .value { font-size: 26px; }
+  .rs-chip-x { margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--border); color: var(--dim); font-size: 12px; line-height: 1; }
+  .rs-chip.tap:hover .rs-chip-x, .rs-chip.tap:focus-visible .rs-chip-x { color: var(--text); }
+  .rs-chip.on.tap:hover .rs-chip-x, .rs-chip.on.tap:focus-visible .rs-chip-x { color: var(--bad); }
+  /* Run cards: a raised card per run; the number carries the state's colour
+     and the tag says it in words (colour is never the only signal). */
+  .rs-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .rs-run.rs-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 0 12px; }
+  .rs-card > summary { list-style: none; padding: 8px 0; min-height: 40px; }
+  .rs-card > summary::-webkit-details-marker { display: none; }
+  .rs-card > summary::after { content: "▸"; margin-left: auto; color: var(--dim); }
+  .rs-card[open] > summary::after { content: "▾"; }
+  .rs-card[open] > summary { border-bottom: 1px solid var(--border); }
+  .rs-card .rs-run-n { font-size: 20px; min-width: 1.8em; font-variant-numeric: tabular-nums; }
+  .rs-card.s-sold .rs-run-n { color: var(--good); }
+  .rs-card.s-part .rs-run-n { color: var(--warn); }
+  .rs-card.s-notake .rs-run-n { color: var(--dim); text-decoration: line-through; }
+  .rs-card .rs-run-meta { font-size: 12px; }
+  .rs-card .rs-run-body { padding: 8px 0 12px; }
+  .rs-rec > .op-sub:first-of-type { border-top: 0; margin-top: 6px; }
+  .rs-narrow { display: none; }
   .rs-loot-list { list-style: none; margin: 0 0 6px; padding: 0; }
   .rs-loot-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
   .rs-loot-list li > span:first-child { flex: 1; }
@@ -3303,6 +3342,8 @@
     .rs-sale .rs-s-lab select { flex: 1; }
   }
   @media (pointer: coarse) {   /* after the phone block: same specificity, later wins */
+    .rs-paybtn, .rs-tbtn, .rs-link { min-height: 44px; min-width: 44px; }
+    .rs-chip, .rs-card > summary { min-height: 44px; }
     .rs-tl-row { grid-template-columns: 110px 1fr 44px; }
     .rs-tl-add { width: 44px; height: 44px; }
     .rs-s-run, .rs-s-loot { min-height: 44px; }
@@ -3562,6 +3603,12 @@
     .op-loot-t tr.win .op-why-m { color: color-mix(in srgb, var(--dim) 55%, var(--text)); }
     .op-readouts .readout.primary .value { font-size: 32px; }
     .op-split .c-opt { display: none; }
+    .op-split .rs-narrow { display: block; font-size: 11px; font-weight: 400; }
+    .rs-sec { padding: 12px 12px 14px; }
+    #rs-money .rs-money-ro { gap: 6px; }
+    #rs-money .rs-money-ro .readout { padding: 6px 8px; }
+    #rs-money .rs-money-ro .value { font-size: 17px; }
+    .rs-you .readout .value, .rs-you .readout.primary .value { font-size: 22px; }
     .op-split td.send, .op-split td.recv { white-space: normal; }
     /* ledger entry: amount + void on one line, the description under them */
     .op-ledger li > span:not(.op-l-amt):not(.op-reason) { flex-basis: 100%; order: 2; }
@@ -18631,8 +18678,12 @@ function sessionChip(c, manage, runStart = 0) {
     : `<span class="rs-dot" aria-hidden="true">○</span>${esc(c.name)}${guestTag(c.guest)} <span class="rs-t">${c.since ? `left ${esc(sessHM(c.since))}` : ""}</span>`;
   const cls = `rs-chip${c.on ? " on" : ""}${c.is_me ? " me" : ""}${c.guest ? " guest" : ""}`;
   if (!manage) return `<span class="${cls}">${body}</span>`;
-  return `<button type="button" class="${cls}" data-rs-tap="${c.roster_id}" data-rs-act="${c.on ? "off" : "on"}" ` +
-    `aria-label="${esc(c.name)}${c.guest ? " (guest)" : ""}: ${c.on ? "on the run, tap to check out" : "off, tap to check in"}">${body}</button>`;
+  // A visible ✕ / + says the chip is a switch (2026-12-05: leaders couldn't
+  // tell that tapping a name checks them off).
+  return `<button type="button" class="${cls} tap" data-rs-tap="${c.roster_id}" data-rs-act="${c.on ? "off" : "on"}" ` +
+    `title="${c.on ? "Check off" : "Check back on"}" ` +
+    `aria-label="${esc(c.name)}${c.guest ? " (guest)" : ""}: ${c.on ? "on the run, tap to check off" : "off, tap to check back on"}">${body}` +
+    `<span class="rs-chip-x" aria-hidden="true">${c.on ? "✕" : "+"}</span></button>`;
 }
 
 // Who was on a run and whether it earned them a share (derived server-side).
@@ -18661,8 +18712,12 @@ function sessionRunRow(r, op, manage) {
     ? `<button type="button" class="ev-btn sm" data-rs-rundel="${r.id}">Delete run…</button>` : "";
   const addLoot = manage && op.phase !== "closed" && !r.no_take
     ? `<button type="button" class="ev-btn sm" data-rs-lootadd="${r.id}">Log loot on #${r.n}</button>` : "";
-  return `<details class="rs-run"><summary><span class="rs-run-n">#${r.n}</span>${state}` +
-    `<span class="muted">${esc(when)} · ${len} · ${tail}${sum}</span></summary>` +
+  // A card per run (2026-12-05 critique): the number is colored by state and
+  // the state tag says it in words. Runs with something left to sell open.
+  const st = r.no_take ? "notake" : r.state === "sold" ? "sold" : r.state === "part_sold" ? "part" : "unsold";
+  const openIt = st === "unsold" || st === "part";
+  return `<details class="rs-run rs-card s-${st}"${openIt ? " open" : ""}><summary><span class="rs-run-n">#${r.n}</span>${state}` +
+    `<span class="muted rs-run-meta">${esc(when)} · ${len} · ${tail}${sum}</span></summary>` +
     `<div class="rs-run-body">${loot.length ? `<div class="rs-sub-h">Loot</div>${sessionLootList(loot)}` : ""}` +
     `<div data-loot-box="${r.id}"></div>${crew}` +
     (act || addLoot || del ? `<div class="rs-run-acts">${addLoot}${act}${del}${act ? `<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span>` : ""}</div>` : "") +
@@ -18679,51 +18734,92 @@ function drawSession(op) {
   const on = op.crew.filter(c => c.on), off = op.crew.filter(c => !c.on);
   const cur = op.runs.find(r => r.current);
   const earlier = op.runs.filter(r => !r.current).reverse();
-  $("ops-root").innerHTML =
-    `<div class="panel rs"><a class="ev-back" href="#/ops">← Ops</a>` +
+  // Four sections, each its own panel (2026-12-05 critique: the page was one
+  // surface that ran together): THIS RUN (people + loot, all the live
+  // actions) · RUNS (one card per run) · MONEY · RECORD.
+  const head = `<div class="panel rs-top"><a class="ev-back" href="#/ops">← Ops</a>` +
     `<div class="rs-head"><div><h2 class="ev-screen-h">${esc(op.name)}</h2>` +
-      `<div class="ev-meta"><span class="ev-chip">repeat runs</span> leader: ${esc(op.organizer_name)} · started ${esc(sessHM(op.started_at))}` +
-      (op.ended_at ? ` · ended ${esc(sessHM(op.ended_at))}` : "") + `</div></div>` +
+      `<div class="ev-meta"><span class="ev-chip">repeat runs</span> leader: ${esc(op.organizer_name)} · started <span class="rs-nw">${esc(sessHM(op.started_at))}</span>` +
+      (op.ended_at ? ` · ended <span class="rs-nw">${esc(sessHM(op.ended_at))}</span>` : "") + `</div></div>` +
       (cur ? `<div class="rs-run-now">RUN ${cur.n} · <span id="rs-clock" data-since="${cur.started_at}"></span></div>`
            : `<div class="rs-run-now">${op.phase === "closed" ? "CLOSED" : "ENDED"}<span id="rs-clock" hidden></span></div>`) + `</div>` +
-    // THIS RUN first (§4.9.4): who's on, Log loot + Run done, what it's picked up.
-    (live && cur ? `<section class="rs-now" aria-label="This run"><div class="ev-section-h">Run ${cur.n} · on the run (${on.length})</div>` +
-      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage, cur.started_at)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` +
-      // Log loot is the action repeated all run; Run done (rare, confirms) stays plain.
-      (manage ? `<div class="rs-acts"><button type="button" class="ev-btn primary rs-big" id="rs-loot">Log loot</button>` +
-        `<button type="button" class="ev-btn rs-big" id="rs-done">Run done</button>` +
-        `<span class="muted">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</span>` +
-        (cur.can_delete ? `<button type="button" class="rs-tbtn rs-undo-run" data-rs-rundel="${cur.id}" title="Tapped Run done by mistake? Run ${cur.n} merges back into run ${cur.n - 1}.">Delete run ${cur.n}…</button>` : "") +
-        `</div>` : "") +
+    sessionYouHtml(op) + `</div>`;
+  const crewHint = manage ? (on.length ? " · tap a name to check them off" : "") : "";
+  const now = live && cur ? `<section class="panel rs-sec rs-live" aria-labelledby="rs-h-now">` +
+      `<div class="rs-sec-h"><h3 class="rs-h" id="rs-h-now">Run ${cur.n}</h3>` +
+      (manage ? `<button type="button" class="ev-btn rs-big" id="rs-done">Run done</button>` : "") + `</div>` +
+      (manage ? `<p class="muted rs-note rs-note-top">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</p>` : "") +
+      `<h4 class="rs-sub-h">On the run (${on.length})${crewHint}</h4>` +
+      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage, cur.started_at)).join("")
+        : `<span class="muted">Nobody's on.${manage && off.length ? " Tap a name below to check them in." : ""}</span>`}</div>` +
+      (off.length ? `<h4 class="rs-sub-h">Off · seen today${manage ? " · tap a name to check them back on" : ""}</h4>` +
+        `<div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
+      (manage ? `<div class="ev-field rs-add"><label for="rs-add">Add someone</label>` +
+        `<input id="rs-add" class="ti" autocomplete="off" placeholder="Name (2+ letters)">` +
+        `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
+      `<div class="rs-sec-h rs-loot-h"><h4 class="rs-sub-h">Loot this run</h4>` +
+      (manage ? `<button type="button" class="ev-btn primary rs-big" id="rs-loot">Log loot</button>` : "") + `</div>` +
       `<div data-loot-box="${cur.id}"></div>` +
-      ((cur.loot || []).length ? `<div class="rs-sub-h">Loot this run</div>${sessionLootList(cur.loot, manage)}`
-        : `<p class="muted rs-note">${manage ? "Nothing logged on this run yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged on this run yet."}</p>`) +
-      `</section>` : "") +
-    (live && !op.can_manage ? `<p class="muted rs-note">The leader checks people on and off and logs the loot. Your runs and shares show below.</p>` : "") +
-    (off.length ? `<div class="ev-section-h">${live ? "Off · seen today" : "Crew"}</div><div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
-    (manage ? `<div class="ev-field rs-add"><label for="rs-add">+ someone new</label>` +
-      `<input id="rs-add" class="ti" autocomplete="off" placeholder="Name (2+ letters)">` +
-      `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
-    `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
-    `<div class="ev-section-h">${live ? "Earlier runs" : "Runs"}</div>` +
-    (earlier.length ? earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")
-      : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
-    `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not. Fix someone's time on the Timeline.</p>` +
-    sessionMoneyHtml(op) +
-    sessionTimelineHtml(op) +
+      ((cur.loot || []).length ? sessionLootList(cur.loot, manage)
+        : `<p class="muted rs-note rs-loot-empty">${manage ? "Nothing yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged yet."}</p>`) +
+      (manage && cur.can_delete ? `<p class="rs-undo-line muted">Tapped Run done by mistake? ` +
+        `<button type="button" class="rs-link" data-rs-rundel="${cur.id}">Delete run ${cur.n}</button> merges it back into run ${cur.n - 1}.</p>` : "") +
+      `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
+    `</section>` : "";
+  const crewOnly = live && !op.can_manage
+    ? `<p class="muted rs-note">The leader checks people on and off and logs the loot.</p>` : "";
+  const runs = `<section class="panel rs-sec" aria-labelledby="rs-h-runs">` +
+      `<div class="rs-sec-h"><h3 class="rs-h" id="rs-h-runs">${live ? "Earlier runs" : "Runs"}</h3>` +
+      (earlier.length ? `<span class="muted rs-count">${earlier.length}</span>` : "") + `</div>` +
+      (live ? "" : `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>`) + crewOnly +
+      (earlier.length ? `<div class="rs-cards">${earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")}</div>`
+        : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
+      `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not. Fix someone's time on the Timeline.</p>` +
+    `</section>`;
+  const endBlock =
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
-      (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
+      (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") +
+      `<span class="muted">Ends the last run and checks everyone off. Selling and paying carry on after.</span></div>` : "") +
     (op.can_manage && op.phase === "settle" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn primary" id="rs-close">Close session</button>` +
       `<span class="muted">Makes the record final${op.receipts ? " and posts the receipt to Discord" : ""}. Payments can still be marked after.</span></div>` : "") +
     (op.can_manage && op.phase === "closed" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn" id="rs-reopen">Reopen…</button>` +
-      `<span class="muted">Closed. Payments can still be marked; reopen to fix a sale or the timeline.</span></div>` : "") +
+      `<span class="muted">Closed. Payments can still be marked; reopen to fix a sale or the timeline.</span></div>` : "");
+  const record = `<section class="panel rs-sec rs-rec" aria-labelledby="rs-h-rec"><h3 class="rs-h" id="rs-h-rec">Record</h3>` +
+    sessionTimelineHtml(op) +
     `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
       op.log.slice().reverse().map(e => `<li><time datetime="${esc(e.at)}">${esc(fmtEventTime(e.at))}</time> <span><b>${esc(e.actor_name)}</b> ${esc(e.text)}` +
         (e.reason ? ` <span class="op-reason">— “${esc(e.reason)}”</span>` : "") + `</span></li>`).join("") +
-    `</ul></details></div>`;
+    `</ul></details>` + endBlock + `</section>`;
+  $("ops-root").innerHTML = `<div class="rs">${head}${now}${runs}${sessionMoneyHtml(op)}${record}</div>`;
   sessionTick();
   if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
   bindSession(op);
+}
+
+// A crew member's first question is "what do I get, and has it been sent?"
+// (2026-12-05 critique): one readout row at the top for anyone who isn't
+// running the session. Leaders read the Money section instead.
+function sessionYouHtml(op) {
+  const m = op.money, me = m && m.my_roster_id;
+  if (!m || me == null || op.can_manage) return "";
+  const row = m.people.find(p => p.roster_id === me);
+  if (!row) return "";
+  const inc = m.transfers.filter(t => t.to_roster === me), out = m.transfers.filter(t => t.from_roster === me);
+  const sent = inc.filter(t => t.done);
+  const tile = (label, value, small = "", primary = false) =>
+    `<div class="readout${primary ? " primary" : ""}"><div class="label">${esc(label)}</div>` +
+    `<div class="value">${value}${small ? ` <small>${small}</small>` : ""}</div></div>`;
+  const tiles = [tile("You earned", esc(row.share.toLocaleString()), "aUEC", true)];
+  if (row.left < 0) tiles.push(tile("Still to get", esc((-row.left).toLocaleString()), "aUEC"));
+  else if (row.left > 0) tiles.push(tile("You send", esc(row.left.toLocaleString()), "aUEC"));
+  if (sent.length) {
+    const last = sent[sent.length - 1];
+    tiles.push(tile("Sent to you", esc(sent.reduce((a, t) => a + t.amount, 0).toLocaleString()),
+      `aUEC · ${esc(last.sent_by_name || last.from_name)} ${esc(txWhen(last.sent_at))}`));
+  } else if (!inc.length && !out.length && row.share) {
+    tiles.push(tile("Payments", "Settled", ""));
+  }
+  return `<div class="readouts op-readouts rs-you">${tiles.join("")}</div>`;
 }
 
 // MONEY (#51 slice 2): sales and expenses across runs, who gets what, and the
@@ -18757,34 +18853,38 @@ function sessionMoneyHtml(op) {
     : waiting(x) ? `<span class="muted" title="A payment to or from them is disputed">disputed</span>` : `<span class="muted">settled</span>`;
   const paidOut = x => !x.paid ? "—" : esc(fmtAuec(x.paid_back)) +
     (x.paid !== x.paid_back ? ` <span class="muted" title="The rest is on runs that haven't sold yet">of ${esc(fmtAuec(x.paid))}</span>` : "");
-  const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Runs</th>` +
+  const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt" title="Finished runs they had a share of">Runs</th>` +
     `<th class="num">Earned</th><th class="num c-opt">Holding</th><th class="num c-opt" title="Expenses they paid that are paid back to them">Paid back</th><th class="num">Still</th></tr></thead><tbody>` +
     m.people.map(x => `<tr class="${x.is_me ? "mine" : ""}"><td>${esc(x.name)}${guestTag(x.guest)}</td><td class="num c-opt">${x.runs}</td>` +
       `<td class="num rs-earned" data-rs-payrow="${x.roster_id}">${esc(fmtAuec(x.share))}` +
       (x.fixed ? ` <span class="rs-fixed" title="${esc(x.fixed_reason || "Typed in by the leader. Everyone else shares the rest.")}">set</span>` : "") +
       (m.can_set_pay ? `<button type="button" class="rs-tbtn rs-paybtn" data-rs-pay="${x.roster_id}" aria-label="Change what ${esc(x.name)} gets" title="Change what ${esc(x.name)} gets">✎</button>` : "") +
-      `${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}</td>` +
+      `${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}` +
+      (x.paid_back ? `<span class="rs-narrow muted">+${esc(fmtAuec(x.paid_back))} paid back</span>` : "") + `</td>` +
       `<td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td><td class="num c-opt">${paidOut(x)}</td>` +
       `<td class="num ${x.left > 0 ? "send" : x.left < 0 ? "recv" : ""}">${left(x)}</td></tr>`).join("") + `</tbody></table></div>` : "";
   const tx = m.transfers, stored = tx.filter(t => t.stored), planned = tx.filter(t => !t.stored);
   const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
     : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
       `<p class="ev-note">One list for the whole session. Pay in-game, then tap <b>Confirmed sent</b>: it records who and when. A screenshot is optional. A marked payment stays put and the rest update as sales come in.</p>`;
-  return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Selling and paying</div>` +
-    (T.income || T.expenses ? `<div class="op-pot"><span>Sold <b>${esc(fmtAuec(T.income))}</b></span>` +
-      (T.expenses ? `<span>expenses ${esc(fmtAuec(T.expenses))} (paid back first)</span>` : "") +
-      `<span>split so far <b>${esc(fmtAuec(T.pot + (m.held_expenses || 0) - (m.unplaced || 0)))}</b></span></div>` : "") +
+  // The unit rides the label so three figures fit a phone row.
+  const ro = (label, n) => `<div class="readout"><div class="label">${esc(label)} · aUEC</div>` +
+    `<div class="value">${esc(Number(n).toLocaleString())}</div></div>`;
+  return `<section class="panel rs-sec" id="rs-money" aria-labelledby="rs-h-money"><h3 class="rs-h" id="rs-h-money">Money</h3>` +
+    (T.income || T.expenses ? `<div class="readouts op-readouts rs-money-ro">` + ro("Sold", T.income) +
+      (T.expenses ? ro("Expenses", T.expenses) : "") +
+      ro("To split", T.pot + (m.held_expenses || 0) - (m.unplaced || 0)) + `</div>` : "") +
     (m.unplaced || m.held_expenses ? `<ul class="op-warns">` +
       (m.held_expenses ? `<li>${esc(fmtAuec(m.held_expenses))} of expenses is on runs that haven't sold yet. It comes off when they sell, and whoever paid it gets it back then.</li>` : "") +
       (m.unplaced ? `<li>${esc(fmtAuec(m.unplaced))} is on a run nobody had a share of, so it stays with whoever holds it.</li>` : "") + `</ul>` : "") +
-    record + sales +
-    (people ? `<div class="ev-section-h">Who gets what</div>` +
+    record + (m.sales.length ? `<h4 class="rs-sub-h">Sales and expenses</h4>` : "") + sales +
+    (people ? `<h4 class="rs-sub-h">Who gets what</h4>` +
       (m.fixed_ignored ? `<ul class="op-warns"><li>The amounts you typed in don't fit what there is to split any more, so everyone's back on the normal split. Type them again if you still want them.</li></ul>` : "") +
       (m.can_set_pay ? `<p class="muted rs-note">Tap ✎ to type what someone gets. Everyone else shares the rest. Changing times on the Timeline works too.` +
         ((m.others || []).length ? ` <select class="ti rs-pay-other" id="rs-pay-other" aria-label="Pay someone who isn't listed"><option value="">Pay someone not listed…</option>` +
           m.others.map(o => `<option value="${o.roster_id}">${esc(o.name)}</option>`).join("") + `</select>` : "") + `</p>` : "") +
       people : "") +
-    (tx.length || m.sales.length ? `<div class="ev-section-h">Payments</div>${pay}` : "") + `</div>`;
+    (tx.length || m.sales.length ? `<h4 class="rs-sub-h">Payments</h4>${pay}` : "") + `</section>`;
 }
 
 // The sale / expense form: amount, who holds it, the runs it covers (unsold and

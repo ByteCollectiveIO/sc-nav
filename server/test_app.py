@@ -19134,3 +19134,16 @@ class RepeatRunsConfirmedSentApiTests(_RepeatRunsHarness):
         v = self._mark(sid, {"action": "dispute", "tid": tid, "arrived": 0, "note": "nothing came"})
         t = v["money"]["transfers"][0]
         self.assertFalse(t["done"] or t["can_unsend"])
+
+
+class RepeatRunsRunsCountApiTests(_RepeatRunsHarness):
+    def test_runs_counts_every_finished_run_with_a_share_not_only_sold_ones(self):
+        sid = self._start()["id"]
+        self.now += 600
+        self.client.post(f"/api/ops/{sid}/session/run-done")
+        self.now += 600
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        k = self._person(v, "Kestrel")["roster_id"]
+        v = self.client.post(f"/api/ops/{sid}/session/sales", json={
+            "kind": "income", "amount": 100, "roster_id": k, "runs": [v["runs"][0]["id"]]}).json()
+        self.assertEqual(next(p for p in v["money"]["people"] if p["name"] == "Kestrel")["runs"], 2)
