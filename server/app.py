@@ -11532,8 +11532,13 @@ def _op_summary(op: dict, user: dict, roster: list[dict] | None = None) -> dict:
             # On it or running it — admin powers alone don't make an op "mine".
             "is_mine": bool(mine) or op["organizer_id"] == user["id"]
                        or user["id"] in (op.get("deputies") or []),
-            # Transfers waiting on ME (send or confirm) — the Ops tile's nag.
-            "my_todo": _op_my_todo(op, roster, user, mine),
+            # What I am to it: "runs" (organizer/deputy) or "on" (roster) —
+            # the Ops home puts these first (2026-12-05 critique).
+            "my_role": ("runs" if op["organizer_id"] == user["id"] or user["id"] in (op.get("deputies") or [])
+                        else "on" if mine else None),
+            # Payments waiting on ME (send or confirm) — the Ops tile's nag,
+            # each one listed so the home page can act on it in place.
+            **_op_my_waiting(op, roster, user, mine),
             "session": _session_summary(op) if op.get("kind") == "session" else None}
 
 
@@ -13028,18 +13033,36 @@ def _hhmm(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%M UTC")
 
 
-def _op_my_todo(op: dict, roster: list[dict], user: dict, mine) -> int:
-    """Payments waiting on me (send or confirm) — the Ops tile's nag. A
-    repeat-runs session pays during the session too, so it counts while live."""
+def _op_my_waiting(op: dict, roster: list[dict], user: dict, mine) -> dict:
+    """Payments waiting on me (send or confirm): {my_todo: count, my_waiting:
+    one row each}. A repeat-runs session pays during the session too, so it
+    counts while live. Same rule as `_op_payments`' todo count."""
     if not mine:
-        return 0
-    if op.get("kind") == "session":
+        return {"my_todo": 0, "my_waiting": []}
+    session = op.get("kind") == "session"
+    if session:
         names = {r["id"]: _op_row_name(r) for r in roster}
         runs = _session_runs(op["id"], time.time(), names)
-        return _session_money(op, roster, runs, user)["my_todo"]
-    if op["phase"] in ("settle", "closed"):
-        return _op_money(op, roster, user)["my_todo"]
-    return 0
+        money = _session_money(op, roster, runs, user)
+    elif op["phase"] in ("settle", "closed"):
+        money = _op_money(op, roster, user)
+    else:
+        return {"my_todo": 0, "my_waiting": []}
+    rows = []
+    for t in money["transfers"]:
+        send = (t["mine_to_send"] and not t["received_at"]
+                and (not t["sent_at"] or t["disputed_at"]))
+        recv = t["mine_to_receive"] and not t["received_at"] and not (session and t["done"])
+        if not (send or recv):
+            continue
+        rows.append({"action": "send" if send else "confirm",
+                     "amount": t["owed"], "full": t["amount"],
+                     "who": t["to_name"] if send else t["from_name"],
+                     "tid": t["id"] if t["stored"] else None,
+                     "from_roster": t["from_roster"], "to_roster": t["to_roster"],
+                     "sent": bool(t["sent_at"]), "disputed": bool(t["disputed_at"]),
+                     "can": bool(t["can_send"] if send else t["can_receive"])})
+    return {"my_todo": money["my_todo"], "my_waiting": rows}
 
 
 def _session_summary(op: dict) -> dict:

@@ -2841,6 +2841,31 @@ class RepeatRunsMoneyApiTests(_RepeatRunsHarness):
         card = next(o for o in self.client.get("/api/ops?scope=active").json()["ops"]
                     if o["id"] == sid)
         self.assertEqual(card["my_todo"], 1)
+        # The Ops home lists each payment so it can act in place (2026-12-05).
+        self.assertEqual(card["my_role"], "on")
+        [w] = card["my_waiting"]
+        self.assertEqual((w["action"], w["who"], w["sent"]), ("confirm", "Kestrel", False))
+        self._as("1")
+        card = next(o for o in self.client.get("/api/ops?scope=active").json()["ops"]
+                    if o["id"] == sid)
+        self.assertEqual(card["my_role"], "runs")
+        self.assertEqual(len(card["my_waiting"]), card["my_todo"])
+        self.assertEqual({w["action"] for w in card["my_waiting"]}, {"send"})
+        planned = [t for t in self.client.get(f"/api/ops/{sid}").json()["money"]["transfers"] if t["mine_to_send"]]
+        self.assertEqual(sorted(w["amount"] for w in card["my_waiting"]), sorted(t["amount"] for t in planned))
+        # Marking one from the list's own fields settles it off the list.
+        w = card["my_waiting"][0]
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark", json={
+            "action": "sent", "from_roster": w["from_roster"], "to_roster": w["to_roster"], "amount": w["full"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        card = next(o for o in self.client.get("/api/ops?scope=active").json()["ops"]
+                    if o["id"] == sid)
+        self.assertEqual(card["my_todo"], 1)
+        # Someone on no op has no role.
+        self._as("4")
+        card = next(o for o in self.client.get("/api/ops?scope=active").json()["ops"]
+                    if o["id"] == sid)
+        self.assertEqual((card["my_role"], card["my_waiting"]), (None, []))
 
 
 class OpMoneyApiTests(unittest.TestCase):
