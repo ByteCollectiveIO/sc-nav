@@ -54,7 +54,8 @@ For one mission farmed several times a day while people drop in and out.
 Under **Start an op**, pick **Repeat runs**, name it (e.g. `Pyro cargo raid`)
 and click `Start`. You're on, and run 1 is going.
 
-- The **This run** card at the top shows the run number and clock, who's on,
+- The **This run** card at the top shows the run number and clock, who's on
+  (each chip times this run),
   **Log loot**, **Run done** and what this run has picked up so far.
 - **Tap a name** to check someone on or off. **+ someone new** finds an org
   member and puts them on. Someone who isn't in the app goes on with
@@ -66,7 +67,8 @@ and click `Start`. You're on, and run 1 is going.
 - **Log loot** as you pick it up: how much (SCU or pieces), what it is and
   whose ship it's in, with an optional note. There's no price; that comes
   with the sale. The form remembers the last item and ship, so logging more
-  of the same is one number. Lines can be fixed (✎), moved to another run
+  of the same is one number, and **Same again** on the newest line repeats
+  it in one tap. Enter saves. Lines can be fixed (✎), moved to another run
   or deleted (✕) until they're sold. Crew see the log but can't change it.
 - **Run done** ends the run and starts the next one with whoever is on.
 - **Earlier runs** lists every run with who was on and its loot. An earlier
@@ -78,7 +80,9 @@ and click `Start`. You're on, and run 1 is going.
   run); runs with no loot are ticked as a whole. **Split** is by what each
   run carried when the ticked lines share a unit (36 SCU from #2 and 14 SCU
   from #4 split 36:14), otherwise evenly; you can also type each run's
-  part. Leave **This sells everything ticked** on to mark those lines sold,
+  part. Split only appears once two runs are ticked, and shows each run's
+  aUEC as you type the amount. Fully sold runs are folded under
+  **Sold runs**. Leave **This sells everything ticked** on to mark those lines sold,
   or untick it for a part sale. A run is sold once all its loot is. Voiding
   the sale frees the lines again. **Record an expense** works the same
   way: it comes off before the split once its runs sell, and whoever paid it
