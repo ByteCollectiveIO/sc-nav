@@ -54,10 +54,17 @@ For one mission farmed several times a day while people drop in and out.
 Under **Start an op**, pick **Repeat runs**, name it (e.g. `Pyro cargo raid`)
 and click `Start`. You're on, and run 1 is going.
 
-- The **This run** card at the top shows the run number and clock, who's on
-  (each chip times this run),
-  **Log loot**, **Run done** and what this run has picked up so far.
-- **Tap a name** to check someone on or off. **+ someone new** finds an org
+- The page is four panels, top to bottom: **Run N** (the live run, cyan
+  edge), **Earlier runs**, **Money** and **Record** (Timeline, Log, End
+  session). Crew who aren't running it get a **You earned / Still to get**
+  readout under the title.
+- **Run N** holds everything you do during a run: **Run done** at the top
+  right, then who's **On the run** (each chip times this run), who's
+  **Off · seen today**, **Add someone**, and **Loot this run** with
+  **Log loot**. Tapped Run done by mistake? **Delete run N** under it
+  merges the run back.
+- **Tap a name** to check someone off (✕ on the chip) or back on (+).
+  **Add someone** finds an org
   member and puts them on. Someone who isn't in the app goes on with
   **Add *Name* as a guest**: their chip has a dashed outline and a
   **guest** tag, and they're tagged everywhere their name shows. Each tap shows a toast for a few seconds:
@@ -71,7 +78,9 @@ and click `Start`. You're on, and run 1 is going.
   it in one tap. Enter saves. Lines can be fixed (✎), moved to another run
   or deleted (✕) until they're sold. Crew see the log but can't change it.
 - **Run done** ends the run and starts the next one with whoever is on.
-- **Earlier runs** lists every run with who was on and its loot. An earlier
+- **Earlier runs** is a card per run, newest first. The number is colored by
+  state and the tag says it (sold, part sold, unsold, no take); runs with
+  something left to sell open by themselves. Each shows who was on and its loot. An earlier
   run has its own **Log loot on #N**. Everyone on a run gets one equal
   share of it, late or not; only someone still checked on for a few seconds
   after **Run done** (under 30 s) doesn't. Fix anyone's time on the

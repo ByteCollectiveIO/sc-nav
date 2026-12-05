@@ -13190,6 +13190,16 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
     tx, todo = _op_payments(op, roster, balances, user)
     left = nav_core.op_residual_balances(balances, db.list_op_transfers(sid))
     guests = {r["id"] for r in roster if not r.get("discord_id")}
+    # "Runs" = finished runs they had a share of (2026-12-05 critique: it
+    # counted only SOLD runs, so someone on all 4 runs showed 1).
+    shared = {}
+    for r in runs:
+        if not r["current"]:
+            for c in r["crew"]:
+                if c["share"]:
+                    shared[c["person_id"]] = shared.get(c["person_id"], 0) + 1
+    for p, row in split["rows"].items():
+        row["runs"] = shared.get(p, 0)
     people = [{"roster_id": p, "name": names.get(p, "?"), **row, "guest": p in guests,
                "left": left.get(p, 0), "is_me": p == me,
                "fixed_reason": next((r.get("share_reason") for r in roster if r["id"] == p and row["fixed"]), None)}
