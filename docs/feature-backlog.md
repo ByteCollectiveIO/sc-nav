@@ -51,6 +51,20 @@ goals already stamp `min_q` per line but progress never reads it. Design:
 the marketplace crafted blob on crafted holdings, derived subkind + band, then
 goals gate on it, craft preview reads pledged lots, listings/rollups follow.
 
+### 51. Repeat runs: a light profit tracker on top of Ops 📐 DESIGN (2026-11-14, org answered 2026-11-25)
+A self-hosting org asked for a separate "Mission Profit Tracker" for a mission
+they repeat several times a day with a changing crew: add/remove players, total
+profit, individual payouts, mark paid, receipts as proof. Ops already does the
+money; the gap is weight and repetition. Design: [mission-profit-tracker.md](mission-profit-tracker.md).
+A **session** with a tap-on/tap-off crew board: every tap is a timed stint
+(undo, back-dating, bounce merge, timeline editing), runs are the stretches
+between **Run done** taps. Org answers (§9): loot is sold later, so a **sale**
+can cover several runs; split equally per run; no leadership cut; org members
+only; paid both during and at the end → one live per-session payment list.
+Proof as Confirmed (recipient) vs Attested (payer screenshot), Discord receipt.
+Round 2 questions (§9.1): multi-run sale division, partial-run shares, paying
+for unsold runs, what counts as proof.
+
 ### 50. Intelligence: the org's knowledge hub, inside Org Intel 🔨 SLICES 0–7 BUILT (2026-10-31)
 Org knowledge (SOPs, tactics, notes on places and hostile orgs, op lessons)
 lives in Discord and scrolls away. Design: [intelligence.md](intelligence.md).
