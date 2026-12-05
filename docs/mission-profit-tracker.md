@@ -612,8 +612,9 @@ Slice 1 (session + crew board):
   DELETE removes the session with everything on it: whoever runs it can at
   any point until it's closed, an admin any time (user's call 2026-12-05:
   test runs, mistakes and stale sessions mustn't pile up;
-  `_session_can_delete`, view `can_discard`). The page asks for the
-  session's name once anything is on the record. `GET /api/ops/{id}` answers with
+  `_session_can_delete`, view `can_discard`). One confirm that lists
+  what goes (typing the name back was dropped: a memory test, not a
+  confirmation). `GET /api/ops/{id}` answers with
   the session view; a run's id shows its session.
 - Ending a session drops the current run if nobody has a share of it yet
   (Run done tapped just before End session), instead of recording an empty

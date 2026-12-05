@@ -142,8 +142,7 @@ and click `Start`. You're on, and run 1 is going.
 - **Delete session…** at the foot of **Record** removes the session and
   everything on it (runs, loot, sales, payments). Whoever runs it can do it
   at any point until it's closed; an admin can delete any session, closed
-  ones too, to keep the list tidy. Once anything is on the record you type
-  the session's name to confirm. It can't be undone, and a receipt already
+  ones too, to keep the list tidy. One confirm, which lists what goes. It can't be undone, and a receipt already
   posted to Discord stays there.
 - **Timeline** shows everyone's stretches against the runs. Tap a stretch
   to fix its times or delete it, or **+** to add one somebody forgot to
