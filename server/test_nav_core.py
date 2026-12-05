@@ -8977,6 +8977,71 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
             far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.PARKED]
             self.assertGreater(math.dist(far[-1], far[0]), 3.0, wrong)
 
+    # (unix time, x, y, z): a parked ship read from the cockpit after the PTU
+    # patch to build 13350365 (shard ptu_use1b_13350365_010, 2026-12-03 23:23
+    # to 2026-12-04 01:30 UTC, two sessions), all corrected for the PC clock.
+    # The patch moved the player to the station, so this is a NEW spot, not the
+    # PARKED one: it shows the planet's position, size and period survived the
+    # patch, and says nothing about whether the rotation phase did. z holds to
+    # 4.3 m and the distance from the spin axis to 0.08 m.
+    AFTER_PATCH = [
+        (1796340192.84, 6468672462.119615, -3795174290.4345, -45913.345375),
+        (1796340416.76, 6468798161.658173, -3795269599.011747, -45914.591208),
+        (1796347195.63, 6468464943.218703, -3793934613.189373, -45914.852113),
+        (1796347805.211, 6468339992.367388, -3794342742.274381, -45917.68731),
+    ]
+
+    def test_the_record_still_fits_after_a_patch(self):
+        local = []
+        for t, *pos in self.AFTER_PATCH:
+            self.assertEqual(nav_core.detect_container(NAV, pos).name, "Nyx1")
+            # high ground: 3.7 km above the 1,000 km datum (the spots before
+            # the patch run 0.0 to 1.0 km)
+            r_km = math.dist(pos, self.c.pos) / 1000.0
+            self.assertAlmostEqual(r_km, 1003.7, delta=0.1)
+            local.append(nav_core.global_to_local_km(self.c, pos, t))
+        # 2.1 h = 0.85 of a turn. Against the first reading the others land
+        # 93 m, 2 m and 19 m away: with clock-corrected stamps the scatter is
+        # ~0.1 s, not the ~1.5 s of the uncorrected PARKED set. The two-hour
+        # pairs fit 8,928.00 and 8,928.03 s, so the round 2.48 h holds on this
+        # build; 0.0002 h either way is 0.4 km out.
+        for got in local[1:]:
+            self.assertLess(math.dist(got, local[0]), 0.2, got)
+        for wrong in (2.4798, 2.4802):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.AFTER_PATCH]
+            self.assertGreater(math.dist(far[-1], far[0]), 0.35, wrong)
+
+    # (unix time, x, y, z): a parked ship read from the cockpit after the next
+    # PTU patch, build 13359551 (shard ptu_use1b_13359551_010, 2026-12-05 01:33
+    # and 14:51 UTC, two sessions), corrected for the PC clock. The reset moved
+    # the ship again, so this is a third spot, in the northern hemisphere this
+    # time. z holds to 0.5 m and the distance from the spin axis to 0.15 m. The
+    # PC clock was 1.488 s slow for the first and 2.986 s slow for the second
+    # (0.02 s two days before): uncorrected, the pair lands 2.1 km apart.
+    AFTER_SECOND_PATCH = [
+        (1796434433.912, 6468771270.27525, -3795252526.123496, 61152.595677),
+        (1796482309.569, 6470337023.808481, -3794320698.701996, 61153.127459),
+    ]
+
+    def test_the_record_still_fits_after_a_second_patch(self):
+        local = []
+        for t, *pos in self.AFTER_SECOND_PATCH:
+            self.assertEqual(nav_core.detect_container(NAV, pos).name, "Nyx1")
+            # 5.2 km above the 1,000 km datum, the tallest spot measured
+            r_km = math.dist(pos, self.c.pos) / 1000.0
+            self.assertAlmostEqual(r_km, 1005.15, delta=0.1)
+            local.append(nav_core.global_to_local_km(self.c, pos, t))
+        # 13.3 h = 5.36 turns, and the two readings land 34 m apart. The pair
+        # fits 8,927.99 s, so the round 2.48 h holds on this build too, now
+        # over the longest clock-corrected span: 0.00005 h either way is
+        # 0.65 km out.
+        self.assertLess(math.dist(local[1], local[0]), 0.2)
+        for wrong in (2.47995, 2.48005):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.AFTER_SECOND_PATCH]
+            self.assertGreater(math.dist(far[1], far[0]), 0.5, wrong)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
