@@ -3234,6 +3234,7 @@
   .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
   .rs-note { font-size: 12px; margin-top: 10px; }
   .rs-end { display: flex; gap: 8px; margin-top: 14px; }
+  .rs-undo-run { margin-left: auto; color: var(--dim); }
   .rs-now { border: 1px solid var(--border); border-radius: 6px; padding: 4px 14px 10px; margin: 10px 0 14px; }
   .rs-sub-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 4px; }
   .rs-loot-list { list-style: none; margin: 0 0 6px; padding: 0; }
@@ -18631,13 +18632,15 @@ function sessionRunRow(r, op, manage) {
   const loot = r.loot || [];
   const sum = loot.length ? ` · ${loot.slice(0, 2).map(x => esc(sessionLootLabel(x))).join(", ")}` +
     (loot.length > 2 ? ` +${loot.length - 2} more` : "") : "";
+  const del = manage && r.can_delete && !r.current
+    ? `<button type="button" class="ev-btn sm" data-rs-rundel="${r.id}">Delete run…</button>` : "";
   const addLoot = manage && op.phase !== "closed" && !r.no_take
     ? `<button type="button" class="ev-btn sm" data-rs-lootadd="${r.id}">Log loot on #${r.n}</button>` : "";
   return `<details class="rs-run"><summary><span class="rs-run-n">#${r.n}</span>${state}` +
     `<span class="muted">${esc(when)} · ${len} · ${tail}${sum}</span></summary>` +
     `<div class="rs-run-body">${loot.length ? `<div class="rs-sub-h">Loot</div>${sessionLootList(loot)}` : ""}` +
     `<div data-loot-box="${r.id}"></div>${crew}` +
-    (act || addLoot ? `<div class="rs-run-acts">${addLoot}${act}${act ? `<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span>` : ""}</div>` : "") +
+    (act || addLoot || del ? `<div class="rs-run-acts">${addLoot}${act}${del}${act ? `<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span>` : ""}</div>` : "") +
     `</div></details>`;
 }
 
@@ -18664,7 +18667,9 @@ function drawSession(op) {
       // Log loot is the action repeated all run; Run done (rare, confirms) stays plain.
       (manage ? `<div class="rs-acts"><button type="button" class="ev-btn primary rs-big" id="rs-loot">Log loot</button>` +
         `<button type="button" class="ev-btn rs-big" id="rs-done">Run done</button>` +
-        `<span class="muted">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</span></div>` : "") +
+        `<span class="muted">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</span>` +
+        (cur.can_delete ? `<button type="button" class="rs-tbtn rs-undo-run" data-rs-rundel="${cur.id}" title="Tapped Run done by mistake? Run ${cur.n} merges back into run ${cur.n - 1}.">Delete run ${cur.n}…</button>` : "") +
+        `</div>` : "") +
       `<div data-loot-box="${cur.id}"></div>` +
       ((cur.loot || []).length ? `<div class="rs-sub-h">Loot this run</div>${sessionLootList(cur.loot, manage)}`
         : `<p class="muted rs-note">${manage ? "Nothing logged on this run yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged on this run yet."}</p>`) +
@@ -18678,7 +18683,7 @@ function drawSession(op) {
     `<div class="ev-section-h">${live ? "Earlier runs" : "Runs"}</div>` +
     (earlier.length ? earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")
       : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
-    `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it.</p>` +
+    `<p class="muted rs-note">Anyone on a run for at least 2 minutes (or all of a shorter run) gets one equal share of it.</p>` +
     sessionMoneyHtml(op) +
     sessionTimelineHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
@@ -18700,11 +18705,15 @@ function drawSession(op) {
 // session's ONE payment list (the same rows and buttons as an op's payments).
 function sessionMoneyHtml(op) {
   const m = op.money, T = m.totals;
-  const sellable = op.runs.some(r => !r.current && !r.no_take && r.shares);
+  const done = op.runs.filter(r => !r.current && !r.no_take);
+  const sellable = done.some(r => r.shares);
+  // Say what's actually missing: a finished run, or anyone with a share of one.
+  const why = !done.length ? "Sales go on finished runs. Tap <b>Run done</b> first."
+    : "Nobody has a share of a finished run yet, so there's no one to pay. Fix the stretches on the Timeline if someone was on.";
   const record = m.can_record
     ? `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-sale"${sellable ? "" : " disabled"}>Record a sale</button>` +
       `<button type="button" class="ev-btn" id="rs-expense"${sellable ? "" : " disabled"}>Record an expense</button>` +
-      (sellable ? "" : `<span class="muted">Sales go on finished runs. Tap <b>Run done</b> first.</span>`) + `</div>` +
+      (sellable ? "" : `<span class="muted">${why}</span>`) + `</div>` +
       `<div id="rs-sale-box" hidden></div>` : "";
   const sales = m.sales.length ? `<ol class="op-ledger">` + m.sales.slice().reverse().map(e =>
     `<li class="${e.voided_at ? "void" : ""}"><span class="op-l-amt ${e.kind}">${e.kind === "expense" ? "−" : "+"}${esc(fmtAuec(e.amount))}</span>` +
@@ -18964,6 +18973,17 @@ function bindSession(op) {
         { title: `Run ${cur.n} done?`, confirmLabel: "Run done" }))) return;
     try { drawSession(await sessionPost(op, "/run-done")); } catch (err) { sessionFail(err); }
   };
+  root.querySelectorAll("[data-rs-rundel]").forEach(b => b.onclick = async () => {
+    const r = op.runs.find(x => x.id === Number(b.dataset.rsRundel));
+    if (!r) return;
+    const into = r.n === 1 ? "run #2 (which becomes #1)" : `run #${r.n - 1}`;
+    const reason = await promptDialog(
+      `Run #${r.n}'s time goes to ${into}, as if that Run done was never tapped. Shares are worked out again and later runs renumber. It's logged.`,
+      { title: `Delete run #${r.n}?`, confirmLabel: "Delete run", placeholder: "Reason (optional)" });
+    if (reason == null) return;
+    try { drawSession(await sessionPost(op, `/runs/${r.id}?reason=${encodeURIComponent(reason)}`, null, "DELETE")); }
+    catch (err) { sessionFail(err); }
+  });
   root.querySelectorAll("[data-rs-notake]").forEach(b => b.onclick = async () => {
     try { drawSession(await sessionPost(op, `/runs/${b.dataset.rsNotake}/no-take`, { undo: !!b.dataset.undo })); }
     catch (err) { sessionFail(err); }

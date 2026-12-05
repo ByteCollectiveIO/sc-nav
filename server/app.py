@@ -11305,6 +11305,9 @@ def _op_log_text(e: dict) -> str:
             return (f"ended the session after {p['idle_h']} h with no activity{out}"
                     f" at its last activity, {_hhmm(p['at'])}")
         return "ended the session" + out
+    if k == "run_delete":
+        return (f"deleted run #{p.get('run')}; its time went to "
+                f"{'run #' + str(p.get('into')) if p.get('run') != 1 else 'the next run, now #1'}")
     if k == "haul_add":           # repeat-runs loot log (#51); "loot_add" is Ops' loot rolls
         return f"logged {p.get('label')} on run #{p.get('run')}"
     if k == "haul_edit":
@@ -13149,6 +13152,8 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
                       else "sold" if closed
                       else "part_sold" if cov or any(x["id"] in sold_loot for x in lines)
                       else "unsold")
+        r["can_delete"] = (manage and op["phase"] != "closed" and len(runs) > 1
+                           and _run_delete_block(r["id"], ledger, loot) is None)
         r["pot"] = split["runs"].get(r["id"], {}).get("pot", 0)
         r["income"] = split["runs"].get(r["id"], {}).get("income", 0)
     balances = {p: row["balance"] for p, row in split["rows"].items()}
@@ -13173,7 +13178,7 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
 
     sales = [{"id": e["id"], "kind": e["kind"], "amount": e["amount"],
               "roster_id": e["roster_id"], "name": names.get(e["roster_id"], "?"),
-              "runs": sorted(by_n.get(k, 0) for k in (e.get("covers") or {})),
+              "runs": sorted(by_n[k] for k in (e.get("covers") or {}) if k in by_n),
               "uneven": len(set((e.get("covers") or {}).values())) > 1,
               "parts": _covers_auec(e),
               "loot": [_loot_label(loot_by_id[i]) for i in e["loot"] if i in loot_by_id],
@@ -13509,6 +13514,48 @@ class SessionNoTakeIn(BaseModel):
     undo: bool = False
 
 
+def _run_delete_block(run_id: int, ledger: list[dict], haul: list[dict]) -> str | None:
+    """Why a run can't be deleted (merged into its neighbour), or None."""
+    if any(run_id in (e.get("covers") or {}) for e in ledger if not e.get("voided_at")):
+        return "it has money recorded on it. Void that first."
+    if any(x["run_id"] == run_id for x in haul):
+        return "it has loot logged on it. Move or delete that first."
+    return None
+
+
+@app.delete("/api/ops/{op_id}/session/runs/{run_id}")
+async def session_delete_run(op_id: int, run_id: int, reason: str | None = None,
+                             user: dict = Depends(require_session)):
+    """Delete a run that shouldn't be one (a mis-tapped Run done, a run that
+    never really happened): its time merges into the run before it, as if
+    that Run done was never tapped; run #1 merges into #2 (user's call,
+    2026-12-05). Shares are re-derived and later runs renumber. Logged."""
+    op = _require_session_op(op_id, user)
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="this session is closed")
+    runs = db.list_session_runs(op_id)
+    i = next((k for k, r in enumerate(runs) if r["id"] == run_id), None)
+    if i is None:
+        raise HTTPException(status_code=404, detail="unknown run")
+    if len(runs) < 2:
+        raise HTTPException(status_code=409, detail="it's the only run. Discard the session instead.")
+    block = _run_delete_block(run_id, db.list_op_ledger(op_id), db.list_op_haul(op_id))
+    if block:
+        raise HTTPException(status_code=409, detail=f"Run #{i + 1} can't be deleted: {block}")
+    run, at = runs[i], _now_iso()
+    if i > 0:                                   # the run before keeps going
+        into, into_n = runs[i - 1], i
+        db.update_op(into["id"], {"ended_at": run.get("ended_at"), "phase": run["phase"]}, at)
+    else:                                       # run #1: the next run starts earlier
+        into, into_n = runs[1], 1
+        db.update_op(into["id"], {"started_at": run.get("started_at")}, at)
+    db.delete_op(run_id)
+    _op_log(op_id, user, "run_delete", {"run": i + 1, "into": into_n},
+            (reason or "").strip()[:_OP_REASON_MAX] or None)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
 @app.post("/api/ops/{op_id}/session/runs/{run_id}/no-take")
 async def session_no_take(op_id: int, run_id: int, body: SessionNoTakeIn,
                           user: dict = Depends(require_session)):
@@ -13560,12 +13607,12 @@ async def _end_session(op: dict, end: float, user: dict | None, idle: bool = Fal
     cur = _session_current_run(op_id)
     dropped = False
     if cur is not None:
-        flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
-                for x in db.list_op_stints(op_id)]
-        crew = nav_core.run_crew(flat, _epoch(cur.get("started_at")) or end, end)
-        if not any(c["share"] for c in crew) and len(db.list_session_runs(op_id)) > 1:
-            # "Run done" then "End session" leaves a run nobody earned a share
-            # of yet; it isn't a run, so it doesn't go on the record.
+        start = _epoch(cur.get("started_at")) or end
+        has_loot = any(x["run_id"] == cur["id"] for x in db.list_op_haul(op_id))
+        if (end - start < nav_core.RUN_MIN_S and not has_loot
+                and len(db.list_session_runs(op_id)) > 1):
+            # "Run done" then "End session" leaves a run of a few seconds with
+            # nothing logged on it; it isn't a run, so it doesn't go on the record.
             db.delete_op(cur["id"])
             dropped = True
         else:

@@ -8742,6 +8742,16 @@ class RepeatRunTests(unittest.TestCase):
         self.assertEqual(nav_core.check_stint(s, 1, T + 600, T + 600, T, T + 3000, True)["error"],
                          "before_in")
 
+    def test_a_run_shorter_than_the_floor_pays_whoever_was_on_all_of_it(self):
+        # A 90 s run: on for all of it = a share; on for 30 s of it = none.
+        st = [{"person_id": "a", "in_at": 0, "out_at": None},
+              {"person_id": "b", "in_at": 60, "out_at": None}]
+        rows = {r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 90)}
+        self.assertEqual(rows, {"a": 1, "b": 0})
+        # A normal-length run keeps the 2-minute floor exactly.
+        st = [{"person_id": "a", "in_at": 0, "out_at": 119}]
+        self.assertEqual(nav_core.run_crew(st, 0, 600)[0]["share"], 0)
+
     def test_run_crew_equal_shares_and_labels(self):
         start, end = self.T0, self.T0 + 3600
         stints = [
