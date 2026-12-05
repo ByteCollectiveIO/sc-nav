@@ -8657,6 +8657,90 @@ class OpRulesTests(unittest.TestCase):
         self.assertEqual((c["took_part"], c["unmarked"], c["guests"], c["total"]), (2, 1, 1, 4))
 
 
+class RepeatRunTests(unittest.TestCase):
+    """docs/mission-profit-tracker.md §4.2/§4.4 (#51): stint taps, bounce
+    merge, "Earlier…" re-times, and who earned a share of a run."""
+
+    T0 = 1_000_000.0
+
+    def test_tap_on_then_off(self):
+        p = nav_core.plan_stint_tap([], "on", self.T0 + 10, self.T0 + 10, self.T0)
+        self.assertEqual(p, {"op": "insert", "in_at": self.T0 + 10})
+        s = [{"id": 1, "in_at": self.T0 + 10, "out_at": None}]
+        self.assertEqual(nav_core.plan_stint_tap(s, "on", self.T0 + 20, self.T0 + 20, self.T0),
+                         {"error": "already_on"})
+        p = nav_core.plan_stint_tap(s, "off", self.T0 + 900, self.T0 + 900, self.T0)
+        self.assertEqual(p, {"op": "close", "stint_id": 1, "out_at": self.T0 + 900})
+
+    def test_off_needs_an_open_stint_and_a_positive_length(self):
+        self.assertEqual(nav_core.plan_stint_tap([], "off", self.T0, self.T0, self.T0)["error"],
+                         "not_on")
+        s = [{"id": 1, "in_at": self.T0 + 600, "out_at": None}]
+        # "Earlier… 15 min ago" can't put the off before the on.
+        p = nav_core.plan_stint_tap(s, "off", self.T0 + 300, self.T0 + 700, self.T0)
+        self.assertEqual(p, {"error": "before_in", "in_at": self.T0 + 600})
+
+    def test_bounce_merges_within_two_minutes_only(self):
+        s = [{"id": 1, "in_at": self.T0, "out_at": self.T0 + 600}]
+        p = nav_core.plan_stint_tap(s, "on", self.T0 + 600 + 120, self.T0 + 720, self.T0)
+        self.assertEqual(p, {"op": "reopen", "stint_id": 1, "prev_out": self.T0 + 600})
+        p = nav_core.plan_stint_tap(s, "on", self.T0 + 600 + 121, self.T0 + 721, self.T0)
+        self.assertEqual(p["op"], "insert")
+
+    def test_back_dated_on_cannot_overlap_or_precede_the_session(self):
+        s = [{"id": 1, "in_at": self.T0, "out_at": self.T0 + 600}]
+        p = nav_core.plan_stint_tap(s, "on", self.T0 + 300, self.T0 + 3600, self.T0)
+        self.assertEqual(p, {"error": "overlap", "until": self.T0 + 600})
+        p = nav_core.plan_stint_tap([], "on", self.T0 - 5, self.T0 + 10, self.T0)
+        self.assertEqual(p, {"error": "before_session"})
+
+    def test_future_taps_refused_small_skew_clamped(self):
+        self.assertEqual(nav_core.plan_stint_tap([], "on", self.T0 + 500, self.T0 + 100,
+                                                 self.T0)["error"], "future")
+        p = nav_core.plan_stint_tap([], "on", self.T0 + 130, self.T0 + 100, self.T0)
+        self.assertEqual(p, {"op": "insert", "in_at": self.T0 + 100})
+
+    def test_retime_respects_neighbours(self):
+        s = [{"id": 1, "in_at": self.T0, "out_at": self.T0 + 600},
+             {"id": 2, "in_at": self.T0 + 1200, "out_at": self.T0 + 1800}]
+        now = self.T0 + 2000
+        self.assertEqual(nav_core.plan_stint_retime(s, 2, "in", self.T0 + 900, now, self.T0),
+                         {"ok": True, "at": self.T0 + 900})
+        self.assertEqual(nav_core.plan_stint_retime(s, 2, "in", self.T0 + 500, now, self.T0),
+                         {"error": "overlap", "until": self.T0 + 600})
+        self.assertEqual(nav_core.plan_stint_retime(s, 1, "out", self.T0 + 1300, now, self.T0),
+                         {"error": "overlap", "until": self.T0 + 1200})
+        self.assertEqual(nav_core.plan_stint_retime(s, 2, "out", self.T0 + 1100, now,
+                                                    self.T0)["error"], "before_in")
+        self.assertEqual(nav_core.plan_stint_retime(s, 9, "in", self.T0, now, self.T0)["error"],
+                         "unknown")
+
+    def test_run_crew_equal_shares_and_labels(self):
+        start, end = self.T0, self.T0 + 3600
+        stints = [
+            {"person_id": "a", "in_at": self.T0 - 600, "out_at": None},          # whole run
+            {"person_id": "b", "in_at": self.T0 + 1200, "out_at": None},         # joined late
+            {"person_id": "c", "in_at": self.T0, "out_at": self.T0 + 1800},      # left early
+            {"person_id": "d", "in_at": end - 60, "out_at": None},               # tapped on at Run done
+            {"person_id": "e", "in_at": self.T0 + 600, "out_at": self.T0 + 700},  # two short stints
+            {"person_id": "e", "in_at": self.T0 + 900, "out_at": self.T0 + 950},  # add up to 150 s
+            {"person_id": "f", "in_at": self.T0 - 900, "out_at": self.T0 - 10},  # before the run
+        ]
+        crew = {c["person_id"]: c for c in nav_core.run_crew(stints, start, end)}
+        self.assertNotIn("f", crew)
+        self.assertEqual({k: v["share"] for k, v in crew.items()},
+                         {"a": 1, "b": 1, "c": 1, "d": 0, "e": 1})
+        self.assertEqual(crew["a"]["attendance"], "present")
+        self.assertEqual(crew["b"]["attendance"], "late")
+        self.assertEqual(crew["c"]["attendance"], "left_early")
+        self.assertIsNone(crew["d"]["attendance"])
+        self.assertEqual(crew["a"]["seconds"], 3600)
+        self.assertEqual(crew["e"]["seconds"], 150)
+        # Rows come in order of first arrival on the run.
+        self.assertEqual([c["person_id"] for c in nav_core.run_crew(stints, start, end)],
+                         ["a", "c", "e", "b", "d"])
+
+
 class OpMoneyTests(unittest.TestCase):
     """docs/event-operations.md §4/§6: rules, the split, and transfers."""
 

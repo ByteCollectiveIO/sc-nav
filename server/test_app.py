@@ -2457,6 +2457,214 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/ops/{a}").status_code, 200)   # everyone reads
 
 
+class RepeatRunsApiTests(unittest.TestCase):
+    """docs/mission-profit-tracker.md (#51 slice 1): "Start an op" → Repeat
+    runs, the crew board's on/off taps (undo, "Earlier…", bounce merge), Run
+    done, No take, ending and discarding a session. The clock is faked so the
+    2-minute share floor and the bounce window are exact."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls._tmp.close()
+        db.init(Path(cls._tmp.name))
+        cls._user = {"id": "1", "username": "leader", "is_admin": False}
+        app.app.dependency_overrides[app.require_session] = lambda: cls._user
+        app.app.dependency_overrides[app.require_user] = lambda: cls._user
+        cls._orig_session_user = app.session_user
+        app.session_user = lambda request: cls._user
+        cls._orig_members = app.members_dir.by_id
+        app.members_dir.by_id = {str(i): {"display_name": n} for i, n in
+                                 ((1, "Kestrel"), (2, "Vex"), (3, "Rook"), (4, "Ash"))}
+        cls.client = TestClient(app.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        app.app.dependency_overrides.clear()
+        app.session_user = cls._orig_session_user
+        app.members_dir.by_id = cls._orig_members
+        Path(cls._tmp.name).unlink(missing_ok=True)
+
+    def setUp(self):
+        self._as("1")
+        self.now = 1_900_000_000.0
+        p = mock.patch("app.time.time", side_effect=lambda: self.now)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _as(self, uid, admin=False):
+        type(self)._user = {"id": uid, "username": f"u{uid}", "is_admin": admin}
+
+    def _start(self, name="Pyro cargo raid"):
+        r = self.client.post("/api/ops", json={"name": name, "mode": "repeat"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def _tap(self, sid, action, code=200, **kw):
+        r = self.client.post(f"/api/ops/{sid}/session/tap", json={"action": action, **kw})
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def _person(self, view, name):
+        return next(c for c in view["crew"] if c["name"] == name)
+
+    def test_start_an_op_repeat_runs_opens_a_live_session(self):
+        v = self._start()
+        self.assertEqual((v["kind"], v["phase"], v["name"]), ("session", "live", "Pyro cargo raid"))
+        self.assertEqual([(c["name"], c["on"]) for c in v["crew"]], [("Kestrel", True)])
+        self.assertEqual([(r["n"], r["current"]) for r in v["runs"]], [(1, True)])
+        self.assertTrue(v["can_discard"])
+        # It lists with the ops (and on the events board's quick ops), its runs never do.
+        cards = self.client.get("/api/ops?scope=active").json()["ops"]
+        card = next(o for o in cards if o["id"] == v["id"])
+        self.assertEqual(card["kind"], "session")
+        self.assertEqual(card["session"], {"on": 1, "people": 1, "runs": 1})
+        self.assertFalse(any(o["kind"] == "run" for o in cards))
+        # One mission is still the default, and still a plain quick op.
+        q = self.client.post("/api/ops", json={"name": "Bunker"}).json()
+        self.assertEqual((q["kind"], q["phase"]), ("op", "setup"))
+
+    def test_generic_op_routes_refuse_a_session_and_its_runs(self):
+        v = self._start()
+        sid, run_id = v["id"], v["runs"][0]["id"]
+        for path, body in ((f"/api/ops/{sid}/phase", {"to": "settle"}),
+                           (f"/api/ops/{sid}/roster", {"discord_id": "2"}),
+                           (f"/api/ops/{sid}/join", None),
+                           (f"/api/ops/{run_id}/phase", {"to": "settle"})):
+            r = self.client.post(path, json=body)
+            self.assertEqual(r.status_code, 409, path)
+        # Reading a run shows its session.
+        self.assertEqual(self.client.get(f"/api/ops/{run_id}").json()["id"], sid)
+
+    def test_taps_bounce_and_undo(self):
+        sid = self._start()["id"]
+        self.now += 60
+        r = self._tap(sid, "on", discord_id="2")
+        self.assertTrue(self._person(r["view"], "Vex")["on"])
+        self.assertEqual(r["undo"]["op"], "insert")
+        vex = self._person(r["view"], "Vex")["roster_id"]
+        self.now += 600
+        r = self._tap(sid, "off", roster_id=vex)
+        self.assertFalse(self._person(r["view"], "Vex")["on"])
+        # Back on within 2 minutes = the same stint carries on (a reconnect).
+        self.now += 90
+        r = self._tap(sid, "on", roster_id=vex)
+        self.assertEqual(r["undo"]["op"], "reopen")
+        stints = [x for x in db.list_op_stints(sid) if x["roster_id"] == vex]
+        self.assertEqual(len(stints), 1)
+        self.assertIsNone(stints[0]["out_at"])
+        # Undo puts the off edge back exactly.
+        u = self.client.post(f"/api/ops/{sid}/session/undo", json=r["undo"])
+        self.assertEqual(u.status_code, 200, u.text)
+        self.assertEqual(db.list_op_stints(sid)[-1]["out_at"], self.now - 90)
+        # Undoing "+ someone new" removes them entirely.
+        r = self._tap(sid, "on", discord_id="3")
+        self.client.post(f"/api/ops/{sid}/session/undo", json=r["undo"])
+        self.assertNotIn("Rook", [c["name"] for c in self.client.get(f"/api/ops/{sid}").json()["crew"]])
+        # Undo only reaches a fresh tap.
+        r = self._tap(sid, "on", discord_id="4")
+        self.now += 301
+        u = self.client.post(f"/api/ops/{sid}/session/undo", json=r["undo"])
+        self.assertEqual(u.status_code, 409)
+
+    def test_taps_are_guarded(self):
+        sid = self._start()["id"]
+        me = self.client.get(f"/api/ops/{sid}").json()["crew"][0]["roster_id"]
+        self._tap(sid, "on", code=409, roster_id=me)                   # already on
+        self._tap(sid, "on", code=400, discord_id="999")               # not an org member
+        self._tap(sid, "off", code=400, discord_id="2")                # someone new starts ON
+        self.now += 600
+        r = self.client.post(f"/api/ops/{sid}/session/tap",
+                             json={"action": "off", "roster_id": me, "at": self.now - 900})
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("before they came on", r.json()["detail"])
+        self._as("2")
+        self._tap(sid, "on", code=403, discord_id="2")                  # leader only (slice 1)
+
+    def test_earlier_moves_a_fresh_edge_back(self):
+        sid = self._start()["id"]
+        self.now += 3600
+        r = self._tap(sid, "on", discord_id="2")
+        self.now += 1800
+        vex = self._person(r["view"], "Vex")["roster_id"]
+        r = self._tap(sid, "off", roster_id=vex)
+        # "He left 15 min ago, I forgot to tap."
+        u = self.client.post(f"/api/ops/{sid}/session/retime",
+                             json={"stint_id": r["undo"]["stint_id"], "edge": "out",
+                                   "at": self.now - 900})
+        self.assertEqual(u.status_code, 200, u.text)
+        self.assertEqual(db.get_op_stint(r["undo"]["stint_id"])["out_at"], self.now - 900)
+        u = self.client.post(f"/api/ops/{sid}/session/retime",
+                             json={"stint_id": r["undo"]["stint_id"], "edge": "out",
+                                   "at": self.now - 7200})
+        self.assertEqual(u.status_code, 409)
+
+    def test_run_done_splits_runs_and_derives_crew(self):
+        v = self._start()
+        sid = v["id"]
+        self.now += 300
+        vex = self._person(self._tap(sid, "on", discord_id="2")["view"], "Vex")["roster_id"]
+        self.now += 1500
+        self._tap(sid, "on", discord_id="3")         # 60 s before Run done: no share of #1
+        self.now += 60
+        r = self.client.post(f"/api/ops/{sid}/session/run-done")
+        self.assertEqual(r.status_code, 200, r.text)
+        v = r.json()
+        r1, r2 = v["runs"]
+        self.assertFalse(r1["current"]); self.assertTrue(r2["current"])
+        shares = {c["name"]: c["share"] for c in r1["crew"]}
+        self.assertEqual(shares, {"Kestrel": 1, "Vex": 1, "Rook": 0})
+        self.assertEqual(r1["shares"], 2)
+        self.assertEqual({c["name"]: c["attendance"] for c in r1["crew"]}["Vex"], "late")
+        # Run #2 starts at the same instant with whoever is ON.
+        self.assertEqual(r2["started_at"], r1["ended_at"])
+        self.now += 1200
+        self._tap(sid, "off", roster_id=vex)
+        self.now += 1200
+        v = self.client.get(f"/api/ops/{sid}").json()
+        self.assertEqual({c["name"]: c["attendance"] for c in v["runs"][1]["crew"]},
+                         {"Kestrel": "present", "Rook": "present", "Vex": "left_early"})
+        self.assertFalse(v["can_discard"])
+        self.assertIn("marked run #1 done (2 with a share)", [e["text"] for e in v["log"]])
+
+    def test_no_take_end_and_discard(self):
+        v = self._start()
+        sid = v["id"]
+        run1 = v["runs"][0]["id"]
+        r = self.client.post(f"/api/ops/{sid}/session/runs/{run1}/no-take", json={})
+        self.assertEqual(r.status_code, 409)                       # still running
+        self.now += 900
+        self.client.post(f"/api/ops/{sid}/session/run-done")
+        v = self.client.post(f"/api/ops/{sid}/session/runs/{run1}/no-take", json={}).json()
+        self.assertTrue(v["runs"][0]["no_take"])
+        v = self.client.post(f"/api/ops/{sid}/session/runs/{run1}/no-take",
+                             json={"undo": True}).json()
+        self.assertFalse(v["runs"][0]["no_take"])
+        self.assertEqual(self.client.delete(f"/api/ops/{sid}/session").status_code, 409)
+        self._tap(sid, "on", discord_id="2")
+        self.now += 600
+        v = self.client.post(f"/api/ops/{sid}/session/end").json()
+        self.assertEqual(v["phase"], "settle")
+        self.assertFalse(any(c["on"] for c in v["crew"]))
+        self.assertTrue(all(not r["current"] for r in v["runs"]))
+        self.assertIn("ended the session and checked out 2 people", [e["text"] for e in v["log"]])
+        self.assertEqual(len(v["runs"]), 2)                         # run #2 had a crew: kept
+        self._tap(sid, "on", code=409, discord_id="3")
+        # Run done then End session at once: the empty run isn't put on the record.
+        s3 = self._start("back to back")["id"]
+        self.now += 900
+        self.client.post(f"/api/ops/{s3}/session/run-done")
+        self.now += 30
+        v = self.client.post(f"/api/ops/{s3}/session/end").json()
+        self.assertEqual([r["n"] for r in v["runs"]], [1])
+        # A session started by mistake can go while run #1 is the only run.
+        s2 = self._start("oops")["id"]
+        self.assertEqual(self.client.delete(f"/api/ops/{s2}/session").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/ops/{s2}").status_code, 404)
+        self.assertEqual(db.list_session_runs(s2), [])
+        self.assertEqual(db.list_op_stints(s2), [])
+
+
 class OpMoneyApiTests(unittest.TestCase):
     """docs/event-operations.md §4/§6 (ops slice 3): rules + amendments,
     contracts (paid by the game — never split), the ledger, share overrides,

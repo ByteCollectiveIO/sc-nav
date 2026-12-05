@@ -610,6 +610,26 @@ CREATE TABLE IF NOT EXISTS op_rotations (
     updated_at TEXT
 );
 
+-- Repeat runs (docs/mission-profit-tracker.md §4.1/§6, #51): a SESSION is an
+-- operations row (kind 'session') whose roster rows are the crew (members
+-- only); each RUN is an operations row (kind 'run', session_id = the session)
+-- spanning started_at → ended_at. A stint is one stretch someone was on:
+-- every on/off tap writes one edge. out_at NULL = on right now (at most one
+-- open stint per person). Times are epoch seconds. `edited_at` is the wall
+-- time of the last write, so an undo/"Earlier…" only applies to a fresh tap.
+CREATE TABLE IF NOT EXISTS op_stints (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL,
+    roster_id INTEGER NOT NULL,
+    in_at REAL NOT NULL,
+    out_at REAL,
+    in_by TEXT NOT NULL,
+    out_by TEXT,
+    edited_at REAL NOT NULL,
+    CHECK (out_at IS NULL OR out_at > in_at)
+);
+CREATE INDEX IF NOT EXISTS op_stints_session ON op_stints(session_id, roster_id);
+
 -- Trade planner favorites (#21): a member's saved trade-route configurations.
 -- `data` is a JSON blob of the *plan config* (ship, usable SCU, start, mode,
 -- filters, budget, manual legs) — NOT the resolved legs/prices. Prices move, so a
@@ -1086,6 +1106,12 @@ def init(db_path) -> None:
         # payment (critique 2026-09-27: copying the full amount invited a
         # double send).
         _ensure_column("op_transfers", "disputed_arrived", "INTEGER")
+        # Repeat runs (#51): a run's parent session, and when it was marked
+        # sold (No take = sold with nothing in; slice 2 adds sales).
+        _ensure_column("operations", "session_id", "INTEGER")
+        _ensure_column("operations", "sold_at", "TEXT")
+        _conn.execute("CREATE INDEX IF NOT EXISTS operations_session "
+                      "ON operations(session_id)")
         # Personal vs org goals + blueprint-seeded craft goals (#14.2). A goal is
         # `org` (shared board, anyone contributes) or `personal` (only its creator
         # sees/fills it); `blueprint_key` tags a goal whose line items were seeded
@@ -2981,13 +3007,13 @@ def create_op(d: dict) -> int:
         cur = _conn.execute(
             "INSERT INTO operations (event_id, name, organizer_id, deputies, phase, "
             "template_id, template_name, rules, kind, started_at, loot_seeds, "
-            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "session_id, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (d.get("event_id"), d["name"], str(d["organizer_id"]),
              _j(d.get("deputies") or []), d.get("phase", "setup"),
              d.get("template_id"), d.get("template_name"), _j(d.get("rules") or {}),
              d.get("kind") or "op", d.get("started_at"),
              _j(d["loot_seeds"]) if d.get("loot_seeds") else None,
-             d["created_at"], d["created_at"]))
+             d.get("session_id"), d["created_at"], d["created_at"]))
     return cur.lastrowid
 
 
@@ -3021,7 +3047,9 @@ def list_ops(scope: str, discord_id: str | None = None, limit: int = 100) -> lis
     """Ops for a list. scope: active (not closed) · closed · quick_active /
     quick_closed (event_id NULL) · mine (managed by, or on the roster of,
     `discord_id`); rolls / rolls_closed / rolls_mine = the same for standalone
-    loot rolls (kind='roll'), which the op scopes never include. Freshest first."""
+    loot rolls (kind='roll'), which the op scopes never include. A repeat-runs
+    session (kind='session') lists with the ops; its runs (kind='run') never
+    list on their own. Freshest first."""
     mine = ("(organizer_id = ? OR deputies LIKE ? OR id IN "
             "(SELECT op_id FROM op_roster WHERE discord_id = ?))",
             [str(discord_id), f'%"{discord_id}"%', str(discord_id)])
@@ -3035,17 +3063,17 @@ def list_ops(scope: str, discord_id: str | None = None, limit: int = 100) -> lis
         "rolls_closed": ("phase = 'closed'", []),
         "rolls_mine": mine,
     }.get(scope, ("1=1", []))
-    kind = "roll" if scope.startswith("rolls") else "op"
+    kinds = "('roll')" if scope.startswith("rolls") else "('op', 'session')"
     with _lock:
         rows = _conn.execute(
-            f"SELECT * FROM operations WHERE COALESCE(kind, 'op') = '{kind}' AND {where} "
+            f"SELECT * FROM operations WHERE COALESCE(kind, 'op') IN {kinds} AND {where} "
             "ORDER BY COALESCE(started_at, created_at) DESC LIMIT ?",
             (*args, limit)).fetchall()
     return [_op_row(r) for r in rows]
 
 
 _OP_EDITABLE = ("name", "deputies", "phase", "started_at", "ended_at", "closed_at",
-                "rules", "rules_version", "loot_seeds", "loot_rotation")
+                "rules", "rules_version", "loot_seeds", "loot_rotation", "sold_at")
 
 
 def update_op(op_id: int, fields: dict, at: str) -> bool:
@@ -3074,7 +3102,72 @@ def delete_op(op_id: int) -> bool:
             _conn.execute(f"DELETE FROM {t} WHERE op_id=?", (op_id,))
         _conn.execute("DELETE FROM op_roster WHERE op_id=?", (op_id,))
         _conn.execute("DELETE FROM op_log WHERE op_id=?", (op_id,))
+        # A repeat-runs session takes its runs and stints with it.
+        _conn.execute("DELETE FROM op_stints WHERE session_id=?", (op_id,))
+        _conn.execute("DELETE FROM operations WHERE session_id=?", (op_id,))
         cur = _conn.execute("DELETE FROM operations WHERE id=?", (op_id,))
+    return cur.rowcount > 0
+
+
+# --- repeat runs: runs + stints (docs/mission-profit-tracker.md, #51) -------
+
+def list_session_runs(session_id: int) -> list[dict]:
+    """A session's runs, oldest first (run #1 = index 0)."""
+    with _lock:
+        rows = _conn.execute(
+            "SELECT * FROM operations WHERE session_id=? AND kind='run' ORDER BY id",
+            (session_id,)).fetchall()
+    return [_op_row(r) for r in rows]
+
+
+def list_op_stints(session_id: int) -> list[dict]:
+    with _lock:
+        rows = _conn.execute("SELECT * FROM op_stints WHERE session_id=? ORDER BY in_at, id",
+                             (session_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_op_stint(stint_id: int) -> dict | None:
+    with _lock:
+        row = _conn.execute("SELECT * FROM op_stints WHERE id=?", (stint_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def add_op_stint(session_id: int, roster_id: int, in_at: float, by: str,
+                 now: float) -> int:
+    with _lock, _conn:
+        cur = _conn.execute(
+            "INSERT INTO op_stints (session_id, roster_id, in_at, in_by, edited_at) "
+            "VALUES (?,?,?,?,?)", (session_id, roster_id, in_at, str(by), now))
+    return cur.lastrowid
+
+
+def set_op_stint_edge(stint_id: int, edge: str, at: float | None, by: str | None,
+                      now: float) -> bool:
+    """Set (or, with at=None on 'out', reopen) one edge of a stint."""
+    col, who = ("in_at", "in_by") if edge == "in" else ("out_at", "out_by")
+    with _lock, _conn:
+        cur = _conn.execute(
+            f"UPDATE op_stints SET {col}=?, {who}=COALESCE(?, {who}), edited_at=? WHERE id=?",
+            (at, str(by) if by else None, now, stint_id))
+    return cur.rowcount > 0
+
+
+def close_open_stints(session_id: int, at: float, by: str, now: float) -> int:
+    """Check everyone still on out at `at` (ending a session). A stint that
+    began at or after `at` can't end there, so it's dropped instead."""
+    with _lock, _conn:
+        _conn.execute("DELETE FROM op_stints WHERE session_id=? AND out_at IS NULL "
+                      "AND in_at >= ?", (session_id, at))
+        cur = _conn.execute(
+            "UPDATE op_stints SET out_at=?, out_by=?, edited_at=? "
+            "WHERE session_id=? AND out_at IS NULL", (at, str(by), now, session_id))
+    return cur.rowcount
+
+
+def delete_op_stint(stint_id: int) -> bool:
+    with _lock, _conn:
+        cur = _conn.execute("DELETE FROM op_stints WHERE id=?", (stint_id,))
     return cur.rowcount > 0
 
 

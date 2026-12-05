@@ -1,6 +1,6 @@
 # Repeat runs: a light profit tracker on top of Ops — design (open questions)
 
-Status: 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
+Status: 🚧 **slice 1 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
 equal split, no leadership cut, org members only, loot sold after the run,
 payouts both during and at the end. A short round 2 of questions is in §9.1.
 Backlog #51. Builds on [event-operations.md](event-operations.md) (Ops); read
@@ -453,6 +453,33 @@ each run's pot and the per-person session rollup are derived, never stored,
 like Ops stats. Stint edits go to `op_log` with old → new
 times; undo within the toast window doesn't.
 
+### 6.1 As built (slice 1)
+
+Leaner than the sketch above, with the same behaviour:
+
+- **No `op_sessions` / `op_session_people` tables.** A session is an
+  `operations` row with `kind = 'session'` (like the loot roll's
+  `kind = 'roll'`), and its crew is that op's `op_roster` (members only).
+  Each run is an `operations` row with `kind = 'run'` and `session_id` = the
+  session, spanning `started_at` → `ended_at`. Stats queries already count
+  only `kind = 'op'`, so sessions and runs never inflate attendance.
+- **`op_stints`** as sketched, keyed by the session's roster row, epoch
+  seconds, plus `edited_at` (the wall time of the last write): Undo and
+  "Earlier…" only touch a tap made in the last 5 minutes. Taps write no
+  log rows (the stints are the record); Run done, No take and End session do.
+- **`operations.sold_at`** marks a run sold; slice 1 only sets it for No take.
+- The generic op routes refuse a session or a run (409, `_require_op`
+  kinds); the session has its own routes under `/api/ops/{id}/session/…`
+  (tap, undo, retime, run-done, `runs/{rid}/no-take`, end, DELETE =
+  discard while run #1 is the only run). `GET /api/ops/{id}` answers with
+  the session view; a run's id shows its session.
+- **Ending a session** drops the current run if nobody has a share of it yet
+  (Run done tapped just before End session), instead of recording an empty run.
+- Pure logic in `nav_core`: `plan_stint_tap`, `plan_stint_retime`,
+  `run_crew` (`RUN_MIN_S`, `RUN_BOUNCE_S`).
+- Self check-in (§4.2, pending R6) is not built: only the leader, a deputy
+  or an admin taps.
+
 ## 7. Settled calls this design inherits (don't undo)
 
 - Received counts; Sent alone never closes a payment.
@@ -463,7 +490,7 @@ times; undo within the toast window doesn't.
 
 ## 8. Build slices (re-cut 2026-11-25 after the org's answers)
 
-1. **Session + crew board.** The **Start an op** box with its One mission /
+1. ✅ **Session + crew board** (built 2026-12-05). The **Start an op** box with its One mission /
    Repeat runs choice (§4.1.1), sessions, members, stints, tap on/off with
    undo, "Earlier…" back-dating, bounce merge, Run done, No take, `run_crew` equal
    shares + tests.
