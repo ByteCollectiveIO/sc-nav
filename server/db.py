@@ -3442,6 +3442,17 @@ def list_op_transfers(op_id: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def unsend_op_transfer(tid: int) -> bool:
+    """Take back a "sent" mark (a mis-tap): the payment goes back to the plan,
+    so it's deleted. Only while nothing else is on it (no receipt, dispute
+    or screenshot)."""
+    with _lock, _conn:
+        cur = _conn.execute(
+            "DELETE FROM op_transfers WHERE id=? AND received_at IS NULL "
+            "AND disputed_at IS NULL AND proof_file_id IS NULL", (tid,))
+    return cur.rowcount > 0
+
+
 def set_op_transfer_proof(tid: int, file_id: int | None) -> bool:
     with _lock, _conn:
         cur = _conn.execute("UPDATE op_transfers SET proof_file_id=? WHERE id=? AND received_at IS NULL",

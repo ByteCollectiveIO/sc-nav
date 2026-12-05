@@ -11394,9 +11394,9 @@ def _op_log_text(e: dict) -> str:
                 f"(roll #{p.get('seq')}, {mode}, {p.get('eligible')} in the roll)")
     if k == "loot_reroll":
         return f"voided roll #{p.get('seq')} of {p.get('item')} ({p.get('winner')} had won) — item open again"
-    if k in ("transfer_sent", "transfer_received", "transfer_dispute"):
+    if k in ("transfer_sent", "transfer_received", "transfer_dispute", "transfer_unsend"):
         verb = {"transfer_sent": "marked sent", "transfer_received": "confirmed received",
-                "transfer_dispute": "disputed"}[k]
+                "transfer_dispute": "disputed", "transfer_unsend": "took back sent"}[k]
         return (f"{verb}: {p.get('from_name')} → {p.get('to_name')} {_auec(p.get('amount'))}"
                 + (f" ({_auec(p['arrived'])} arrived)" if p.get("arrived") is not None else ""))
     return k or "changed the op"
@@ -11669,7 +11669,10 @@ def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tu
              "received_by_name": (_resolve_member_name(t["received_by"], None)
                                   if t.get("received_by") and t.get("received_at")
                                   and t["received_by"] != by_did.get(t["to_roster"]) else None),
-             "mine_to_send": t["from_roster"] == me, "mine_to_receive": t["to_roster"] == me}
+             "mine_to_send": t["from_roster"] == me, "mine_to_receive": t["to_roster"] == me,
+             # Who tapped Confirmed sent, and when (the payer, or a manager for them).
+             "sent_by_name": (_resolve_member_name(t["sent_by"], None)
+                              if t.get("sent_by") and t.get("sent_at") else None)}
         v["can_send"] = not v["sent_at"] and not v["received_at"] and can(t, "sent")
         v["can_receive"] = not v["received_at"] and can(t, "received")
         # Proof (#51 §4.7): Confirmed = the recipient's tap; Attested = the
@@ -11683,6 +11686,12 @@ def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tu
                               and can(t, "sent"))
         v["level"] = ("confirmed" if v["received_at"]
                       else "attested" if v["sent_at"] and fid else None)
+        # Repeat runs (user's call 2026-12-05): the payer's Confirmed sent
+        # settles a payment; the recipient's tap and a screenshot are
+        # optional extras, and a dispute reopens it. Ops keeps recipient-only.
+        v["done"] = bool(v["received_at"] or (session and v["sent_at"] and not v["disputed_at"]))
+        v["can_unsend"] = bool(session and stored and v["sent_at"] and not v["received_at"]
+                               and not v["disputed_at"] and not fid and can(t, "sent"))
         # What's still owed on this payment: all of it, or — once a dispute
         # says how much arrived — the rest. Copy/You-line/nags use this.
         arrived = v["disputed_arrived"] if v["disputed_at"] else None
@@ -11694,7 +11703,7 @@ def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tu
     # rest has to be sent) or confirming what I'm owed.
     todo = sum(1 for t in tx if (t["mine_to_send"] and not t["received_at"]
                                  and (not t["sent_at"] or t["disputed_at"]))
-               or (t["mine_to_receive"] and not t["received_at"]))
+               or (t["mine_to_receive"] and not t["received_at"] and not (session and t["done"])))
     return tx, todo
 
 
@@ -12276,7 +12285,7 @@ class OpTransferMarkIn(BaseModel):
     transfer's (from, to, amount), which stores THAT one payment only — the rest
     of the plan is never locked in and keeps re-planning from what's still owed
     (locking the whole plan on the first mark was the bug)."""
-    action: str = Field(max_length=10)  # sent | received | dispute
+    action: str = Field(max_length=10)  # sent | received | dispute | unsend (repeat runs)
     tid: int | None = None
     arrived: int | None = Field(default=None, ge=0)   # dispute: how much DID arrive
     from_roster: int | None = None
@@ -12516,7 +12525,7 @@ async def mark_op_transfer(op_id: int, body: OpTransferMarkIn,
 async def _mark_transfer(op_id: int, body: OpTransferMarkIn, user: dict,
                          transfers: list[dict]) -> None:
     """Mark one payment of a payment list (`transfers` from _op_payments)."""
-    if body.action not in ("sent", "received", "dispute"):
+    if body.action not in ("sent", "received", "dispute", "unsend"):
         raise HTTPException(status_code=400, detail="unknown action")
     money = {"transfers": transfers}
     if body.tid is not None:
@@ -12527,6 +12536,16 @@ async def _mark_transfer(op_id: int, body: OpTransferMarkIn, user: dict,
                   and x["amount"] == body.amount), None)
     if t is None:
         raise HTTPException(status_code=409, detail="the payment plan changed — refresh and try again")
+    if body.action == "unsend":
+        if not t.get("can_unsend"):
+            raise HTTPException(status_code=409, detail=(
+                "this payment can't be taken back: it's been confirmed, disputed or has a screenshot"))
+        db.unsend_op_transfer(t["id"])
+        _op_log(op_id, user, "transfer_unsend",
+                {"tid": t["id"], "from_name": t["from_name"], "to_name": t["to_name"],
+                 "amount": t["amount"]}, None)
+        await _op_changed(op_id)
+        return
     allowed = t["can_send"] if body.action == "sent" else t["can_receive"]
     if not allowed:
         raise HTTPException(status_code=403, detail=(
@@ -14121,23 +14140,25 @@ def _session_receipt_embed(op: dict, *, updated: bool) -> dict:
         inc = [t for t in m["transfers"] if t["to_roster"] == p["roster_id"]]
         conf = sum(t["amount"] for t in inc if t["level"] == "confirmed")
         att = sum(t["amount"] for t in inc if t["level"] == "attested")
-        sent = sum(t["owed"] for t in inc if t["sent_at"] and not t["level"])
+        sent = sum(t["owed"] for t in inc if t["sent_at"] and not t["level"] and not t["done"])
+        sent_ok = sum(t["amount"] for t in inc if t["done"] and not t["level"])
         todo = sum(t["owed"] for t in inc if not t["sent_at"])
         st = ([f"{_auec(conf)} marked received" if p.get("guest") else f"{_auec(conf)} received ✓"]
               if conf else [])
         st += [f"{_auec(att)} paid · screenshot"] if att else []
-        st += [f"{_auec(sent)} sent, unconfirmed"] if sent else []
+        st += [f"{_auec(sent_ok)} sent ✓"] if sent_ok else []
+        st += [f"{_auec(sent)} sent, disputed"] if sent else []
         st += [f"{_auec(todo)} still to send"] if todo else []
         if p["left"] > 0:
             st.append(f"sends {_auec(p['left'])}")
         line = (f"**{_md_plain(p['name'])}**" + (" (guest)" if p.get("guest") else "")
                 + f" — {_auec(p['share'])}")
         lines.append(line + (": " + " · ".join(st) if st else " · settled"))
-    open_ = [t for t in m["transfers"] if not t["received_at"]]
+    open_ = [t for t in m["transfers"] if not t["done"]]
     fields = [{"name": "Runs + sales", "value": _clip(" · ".join(bits) + "\n" + money)},
               {"name": "Crew — earned and paid", "value": _clip("\n".join(lines) or "Nobody earned a share.")},
               {"name": "Payments", "value": (
-                  "Every payment confirmed received." if not open_ else
+                  "Every payment sent." if not open_ else
                   f"{len(open_)} still open ({_auec(sum(t['owed'] for t in open_))}); "
                   "they can still be marked on the record.")}]
     for f in fields:
