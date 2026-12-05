@@ -18915,3 +18915,74 @@ class RepeatRunsGuestApiTests(_RepeatRunsHarness):
         sid = self._start()["id"]
         self._as("2")
         self._guest_on(sid, "Dax", 403)
+
+
+class RepeatRunsDeleteRunApiTests(_RepeatRunsHarness):
+    """A run that shouldn't be one merges into the run before it (user's call,
+    2026-12-05); run #1 merges into #2."""
+
+    def _three_runs(self):
+        sid = self._start()["id"]
+        self.now += 60
+        self._tap(sid, "on", discord_id="2")
+        for _ in range(2):
+            self.now += 600
+            self.client.post(f"/api/ops/{sid}/session/run-done")
+        self.now += 600
+        return sid, self.client.get(f"/api/ops/{sid}").json()
+
+    def _del(self, sid, rid, code=200, reason=""):
+        r = self.client.delete(f"/api/ops/{sid}/session/runs/{rid}?reason={reason}")
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def test_deleting_the_current_run_reopens_the_one_before(self):
+        sid, v = self._three_runs()
+        r2, r3 = v["runs"][1], v["runs"][2]
+        self.assertTrue(r3["current"] and r3["can_delete"])
+        v = self._del(sid, r3["id"], reason="mis-tap")
+        self.assertEqual([r["n"] for r in v["runs"]], [1, 2])
+        self.assertTrue(v["runs"][1]["current"])
+        self.assertEqual(v["runs"][1]["id"], r2["id"])
+        self.assertIsNone(v["runs"][1]["ended_at"])
+        log = next(e for e in v["log"] if e["kind"] == "run_delete")
+        self.assertEqual((log["text"], log["reason"]), ("deleted run #3; its time went to run #2", "mis-tap"))
+
+    def test_deleting_run_one_starts_run_two_earlier_and_renumbers(self):
+        sid, v = self._three_runs()
+        r1, r2 = v["runs"][0], v["runs"][1]
+        v = self._del(sid, r1["id"])
+        self.assertEqual(len(v["runs"]), 2)
+        self.assertEqual((v["runs"][0]["id"], v["runs"][0]["n"]), (r2["id"], 1))
+        self.assertEqual(v["runs"][0]["started_at"], r1["started_at"])
+        self.assertEqual(v["runs"][0]["ended_at"], r2["ended_at"])
+
+    def test_refused_with_money_loot_the_only_run_or_for_crew(self):
+        sid, v = self._three_runs()
+        r1, r2 = v["runs"][0], v["runs"][1]
+        k = self._person(v, "Kestrel")["roster_id"]
+        v = self.client.post(f"/api/ops/{sid}/session/sales",
+                             json={"kind": "income", "amount": 100, "roster_id": k, "runs": [r1["id"]]}).json()
+        self.assertFalse(v["runs"][0]["can_delete"])
+        self.assertIn("money recorded", self._del(sid, r1["id"], 409)["detail"])
+        self.client.post(f"/api/ops/{sid}/session/loot", json={"item": "Gold", "qty": 4, "run_id": r2["id"]})
+        self.assertIn("loot logged", self._del(sid, r2["id"], 409)["detail"])
+        self._as("2")
+        self._del(sid, r2["id"], 403)
+        self._as("1")
+        solo = self._start("solo")["id"]
+        only = self.client.get(f"/api/ops/{solo}").json()["runs"][0]
+        self.assertFalse(only["can_delete"])
+        self.assertIn("only run", self._del(solo, only["id"], 409)["detail"])
+
+    def test_a_quick_run_still_pays_and_can_be_sold(self):
+        # A 90 s test run: everyone on for all of it gets a share, so it sells.
+        sid = self._start()["id"]
+        self._tap(sid, "on", discord_id="2")
+        self.now += 90
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        self.assertEqual(v["runs"][0]["shares"], 2)
+        k = self._person(v, "Kestrel")["roster_id"]
+        r = self.client.post(f"/api/ops/{sid}/session/sales",
+                             json={"kind": "income", "amount": 100, "roster_id": k, "runs": [v["runs"][0]["id"]]})
+        self.assertEqual(r.status_code, 200, r.text)

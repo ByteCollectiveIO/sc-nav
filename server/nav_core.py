@@ -7023,7 +7023,10 @@ def run_crew(stints: list[dict], run_start: float, run_end: float,
 
     One row per person with any time on the run, in order of first arrival:
     {person_id, seconds, share, attendance}. `share` is 1 for anyone on at
-    least `min_s` of it (the org's equal split, §4.4), else 0. `attendance`
+    least `min_s` of it (the org's equal split, §4.4), else 0. A run SHORTER
+    than `min_s` lowers the floor to the run's length, so whoever was on for
+    all of a quick run still gets a share (otherwise nobody could, and its
+    sale had nobody to pay). `attendance`
     is a LABEL for the record — present / late (first on more than min_s
     after the start) / left_early (last off more than min_s before the
     end) — and never changes the share. A person under the floor gets None."""
@@ -7039,8 +7042,10 @@ def run_crew(stints: list[dict], run_start: float, run_end: float,
         p["first"] = min(p["first"], a)
         p["last"] = max(p["last"], b)
     out = []
+    length = max(0.0, run_end - run_start)
+    floor = min_s if length >= min_s else max(1.0, length - 1)   # 1 s slack: taps round
     for p in sorted(per.values(), key=lambda p: (p["first"], str(p["person_id"]))):
-        share = 1 if p["seconds"] >= min_s else 0
+        share = 1 if p["seconds"] >= floor else 0
         if not share:
             att = None
         elif p["first"] > run_start + min_s:

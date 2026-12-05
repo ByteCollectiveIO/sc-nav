@@ -694,6 +694,21 @@ Slice 4 (proof + receipts):
   undisputed, pings its recipient once (`nudged_at` claim; `_mentions`
   honors the ping opt-out). Sessions only; Ops payments aren't nudged.
 
+Follow-ups after trying the revision (2026-12-05):
+
+- A run shorter than 2 minutes lowers the share floor to its own length, so
+  whoever was on for all of it gets a share (`nav_core.run_crew`). Before,
+  a quick run had no shares, so Record a sale stayed disabled with a hint
+  that wrongly said "Tap Run done first"; the hint now says what's missing.
+  End session drops a trailing run only when it's under 2 minutes with no
+  loot (it used to be "nobody has a share").
+- Delete a run (`DELETE /session/runs/{id}`, user's call): its time merges
+  into the run before it, as if that Run done was never tapped; run #1
+  merges into #2. Refused for the only run, a run with live sales or loot,
+  and a closed session. Shares re-derive, runs renumber (numbers are
+  positions), log kind `run_delete` with an optional reason. Voided sales
+  that named the deleted run drop it from their run list.
+
 Revision §4.9 (built 2026-12-05):
 
 - Loot log: `POST /session/loot` (no `run_id` = the run that's going),

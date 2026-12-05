@@ -73,8 +73,13 @@ and click `Start`. You're on, and run 1 is going.
 - **Run done** ends the run and starts the next one with whoever is on.
 - **Earlier runs** lists every run with who was on and its loot. An earlier
   run has its own **Log loot on #N**. Anyone on a run for at least
-  2 minutes gets one equal share of it; "joined late" and "left early" are
-  labels only. A run that earned nothing (a wipe) gets **No take**.
+  2 minutes gets one equal share of it (on a run shorter than that, being
+  on for all of it counts); "joined late" and "left early" are labels only.
+  A run that earned nothing (a wipe) gets **No take**. A run that shouldn't
+  be one (a mis-tapped Run done) can be deleted with **Delete run…**: its
+  time goes to the run before it (run #1's to #2), shares are worked out
+  again and the runs renumber. It's logged, and it's only offered while
+  the run has no sales or loot on it.
 - **Record a sale** when cargo sells: the amount, who holds the money, and
   what sold. With loot logged, tick the lines that sold (each ticks its
   run); runs with no loot are ticked as a whole. **Split** is by what each
