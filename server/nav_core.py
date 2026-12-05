@@ -7091,7 +7091,7 @@ def loot_carried_weights(lines: list[dict]) -> dict | None:
     return out if all(v > 0 for v in out.values()) else None
 
 
-def session_split(crews: dict, entries: list[dict]) -> dict:
+def session_split(crews: dict, entries: list[dict], fixed: dict | None = None) -> dict:
     """The money of a repeat-runs session (docs/mission-profit-tracker.md
     §4.3/§4.5, #51 slice 2) — one list for the whole session, not one per run.
 
@@ -7110,7 +7110,15 @@ def session_split(crews: dict, entries: list[dict]) -> dict:
     runs: {run_id: {income, expenses, pot, crew}}, unplaced, held_expenses,
     totals}. balance > 0 = this person sends money, < 0 = receives it (as
     derive_op_split). Money on a run with nobody sharing it can't be placed:
-    it stays with whoever holds it (`kept`) and shows in `unplaced`."""
+    it stays with whoever holds it (`kept`) and shows in `unplaced`.
+
+    `fixed` = {person: aUEC}: amounts the leader typed (user's call
+    2026-12-05: a leader just types what someone gets). A fixed person's
+    share IS that amount; everyone else shares what's left of the split, in
+    proportion to their normal share. If the amounts no longer fit (more
+    than the split, or nobody left to take the rest while it isn't exact),
+    they're ignored and `fixed_ignored` is True, so a voided sale can never
+    leave a split that doesn't add up."""
     from fractions import Fraction
     zero = Fraction(0)
 
@@ -7164,6 +7172,19 @@ def session_split(crews: dict, entries: list[dict]) -> dict:
                 continue
             for p in crew:
                 share_x[p] = share_x.get(p, zero) + signed / len(crew)
+    fix = {p: Fraction(int(a)) for p, a in (fixed or {}).items() if a is not None}
+    fixed_ignored = False
+    if fix:
+        pool = sum(share_x.values(), zero)
+        rest = {p: v for p, v in share_x.items() if p not in fix}
+        rest_sum = sum(rest.values(), zero)
+        left_over = pool - sum(fix.values(), zero)
+        if pool > 0 and left_over >= 0 and (rest_sum > 0 or left_over == 0):
+            for p in rest:
+                share_x[p] = left_over * rest[p] / rest_sum if rest_sum else zero
+            share_x.update(fix)
+        else:
+            fixed_ignored, fix = True, {}
     people = set(share_x) | set(keep_x) | set(held) | set(paid)
     # What each person is owed (share + kept + expenses paid back) is rounded
     # ONCE; it adds up to everything held, so the balances add up to zero.
@@ -7180,7 +7201,8 @@ def session_split(crews: dict, entries: list[dict]) -> dict:
         rows[p] = {"share": shares.get(p, 0), "kept": round(keep_x.get(p, zero)),
                    "held": held.get(p, 0), "paid": paid.get(p, 0),
                    "paid_back": round(credit_x.get(p, zero)), "owed": owed.get(p, 0),
-                   "balance": held.get(p, 0) - owed.get(p, 0), "runs": on_runs.get(p, 0)}
+                   "balance": held.get(p, 0) - owed.get(p, 0), "runs": on_runs.get(p, 0),
+                   "fixed": p in fix}
     income = sum(held.values())
     expenses = sum(paid.values())
     return {"rows": rows,
@@ -7188,6 +7210,8 @@ def session_split(crews: dict, entries: list[dict]) -> dict:
                            "pot": round(r["income"] - r["expenses"]), "crew": r["crew"]}
                      for rid, r in runs.items()},
             "unplaced": round(unplaced), "held_expenses": round(pending),
+            "fixed_ignored": fixed_ignored,
+            "split_total": round(sum(share_x.values(), zero)),
             "totals": {"income": income, "expenses": expenses, "pot": income - expenses}}
 
 

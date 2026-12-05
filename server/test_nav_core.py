@@ -9240,3 +9240,40 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main(verbosity=1)
 
+
+
+class SessionSplitFixedTests(unittest.TestCase):
+    """A leader types what someone gets; everyone else shares the rest
+    (user's call 2026-12-05)."""
+
+    def _split(self, fixed):
+        crews = {1: ["a", "b", "c"]}
+        sale = {"id": 1, "kind": "income", "amount": 10_000, "holder": "a", "covers": {1: 1}}
+        return nav_core.session_split(crews, [sale], fixed)
+
+    def test_typed_amount_and_the_rest_shared(self):
+        out = self._split({"b": 5_000})
+        rows = out["rows"]
+        self.assertEqual({p: r["share"] for p, r in rows.items()}, {"a": 2_500, "b": 5_000, "c": 2_500})
+        self.assertTrue(rows["b"]["fixed"]); self.assertFalse(rows["a"]["fixed"])
+        self.assertEqual(sum(r["balance"] for r in rows.values()), 0)
+        self.assertFalse(out["fixed_ignored"])
+
+    def test_someone_with_no_share_can_be_paid(self):
+        rows = self._split({"d": 1_000})["rows"]
+        self.assertEqual(rows["d"]["share"], 1_000)
+        self.assertEqual(rows["a"]["share"] + rows["b"]["share"] + rows["c"]["share"], 9_000)
+
+    def test_zero_takes_someone_off(self):
+        rows = self._split({"c": 0})["rows"]
+        self.assertEqual({p: r["share"] for p, r in rows.items()}, {"a": 5_000, "b": 5_000, "c": 0})
+
+    def test_amounts_that_dont_fit_fall_back_to_the_split(self):
+        for fixed in ({"a": 11_000}, {"a": 3_000, "b": 3_000, "c": 3_000}):
+            out = self._split(fixed)
+            self.assertTrue(out["fixed_ignored"])
+            self.assertEqual(out["rows"]["a"]["share"], 3_334)
+        # Everyone typed AND it adds up exactly: fine.
+        out = self._split({"a": 4_000, "b": 3_000, "c": 3_000})
+        self.assertFalse(out["fixed_ignored"])
+        self.assertEqual(out["rows"]["a"]["share"], 4_000)

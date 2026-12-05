@@ -81,6 +81,12 @@ and click `Start`. You're on, and run 1 is going.
   time goes to the run before it (run #1's to #2), shares are worked out
   again and the runs renumber. It's logged, and it's only offered while
   the run has no sales or loot on it.
+- **Who gets what**: tap **✎** next to someone's amount to type what they
+  get for the whole session (0 takes them off). Everyone else shares the
+  rest, and the payments update. A typed amount is marked **set**; **Back
+  to split** undoes it. **Pay someone not listed…** pays a crew member the
+  timeline missed. If a voided sale means the typed amounts no longer fit,
+  everyone goes back to the normal split and the page says so.
 - **Record a sale** when cargo sells: the amount, who holds the money, and
   what sold. With loot logged, tick the lines that sold (each ticks its
   run); runs with no loot are ticked as a whole. **Split** is by what each
