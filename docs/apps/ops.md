@@ -44,8 +44,13 @@ for a rare drop when no op is running.
    **Start an op**, type a name (e.g. `Tuesday salvage`), leave
    **One mission** picked, optionally pick a template (its name, contracts
    and payout rules come with it), and click `Start`.
-3. The Ops home lists what's **Running now**, what's **Settling up**, any
-   payments **Waiting on you**, and **RECORDS** (`All` or `Mine`). Quick ops
+3. The Ops home starts with **Start an op** (Enter starts it; it needs a
+   name). Under it, **Waiting on you** lists each payment you have to send
+   or confirm, with the amount, the person and the button right there
+   (**Confirmed sent** / **Mark sent** / **Confirm received**). Then
+   **Running now**, with **Yours** (you run it or you're on it, tagged)
+   above **Others in the org**, **Settling up**, and **RECORDS** (`All` or
+   `Mine`), one line per op, the newest 10 and **Show more**. Quick ops
    also appear on the Event Planner's board and calendar.
 
 ### Repeat runs
@@ -266,7 +271,8 @@ banner.
 
 ### Loot roll (no op needed)
 
-On the Ops home, **🎲 LOOT ROLL** rolls for a single drop: say what dropped,
+On the Ops home, **LOOT ROLL** is one line until you tap **Roll for it**. It
+rolls for a single drop: say what dropped,
 add who's in (org members and guests), pick the mode, and `Start roll`. Share
 the page with `Copy link` so everyone picks Need, Want or Pass on their own
 screen. It uses the same rules and Verify as an op's loot. `Done` closes it

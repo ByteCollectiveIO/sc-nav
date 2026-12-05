@@ -3485,6 +3485,34 @@
     font-size: 13px; line-height: 1.8; }
   .op-todo-h { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--warn); }
   .op-todo a { color: var(--accent); }
+  .op-todo-list { list-style: none; margin: 6px 0 0; padding: 0; }
+  .op-todo-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 6px 0; border-top: 1px solid var(--border-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .op-todo-list li:first-child { border-top: 0; }
+  .op-todo-msg:empty { display: none; }
+  .op-todo-msg { display: block; font-size: 12px; margin-top: 4px; }
+  .op-count { color: var(--dim); font-variant-numeric: tabular-nums; margin-left: 4px; }
+  .op-sub-h { font-size: 12px; color: var(--dim); margin: 10px 0 2px; }
+  .ev-chip.op-role { color: var(--accent); border-color: var(--accent); }
+  .op-q-msg { font-size: 12px; }
+  .op-lr-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+  .op-lr-row { margin-top: 8px; }
+  #lr-form .op-add-grid { margin-top: 10px; }
+  #lr-people { margin-top: 8px; }
+  .op-recs { display: flex; flex-direction: column; }
+  .op-rec-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 8px 2px; border-top: 1px solid var(--border-soft); color: var(--text); text-decoration: none; font-size: 13px; }
+  .op-rec-row:first-child { border-top: 0; }
+  .op-rec-row:hover .op-rec-name { color: var(--accent); }
+  .op-rec-row .muted { font-size: 12px; }
+  .op-rec-more { margin-top: 8px; }
+  @media (max-width: 600px) {   /* the template is optional: its own row, the name full width */
+    .op-quick #op-q-name, .op-quick #op-q-tpl { flex: 1 1 100%; }
+  }
+  @media (pointer: coarse) {
+    .op-rec-row { min-height: 44px; align-items: center; }
+    .op-todo-list .ev-btn { min-height: 44px; }
+  }
   .op-bulk { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
   .op-bulk .ev-btn { font-size: 12px; padding: 4px 10px; margin: 0; }
   .op-share-t { border-collapse: collapse; margin: 4px 0 8px; font-size: 13px; width: auto; }
@@ -17529,12 +17557,15 @@ function sessionCountsLine(s, phase) {
 function opCard(o) {
   const when = o.started_at || o.created_at;
   // The events board re-tags every op as kind "op", so a session is spotted by its summary.
-  const chip = o.session ? "repeat runs" : o.event_id ? "event" : "quick op";
-  const phase = o.session && o.phase === "settle" ? `<span class="ev-phase ev-phase-closed">Ended</span>` : opPhaseBadge(o.phase);
+  // One word per thing (2026-12-05 critique): the form says "One mission",
+  // and settling is "Settling" for both kinds.
+  const chip = o.session ? "repeat runs" : o.event_id ? "event" : "one mission";
+  const role = o.my_role === "runs" ? `<span class="ev-chip op-role">you run this</span>`
+    : o.my_role === "on" ? `<span class="ev-chip op-role">you're on</span>` : "";
   return `<a class="ev-card" href="#/ops/${o.id}">` +
     `<div class="ev-card-top"><div class="ev-title">${esc(o.name)}</div>` +
-    `<div class="ev-chips">${phase}<span class="ev-chip">${chip}</span></div></div>` +
-    `<div class="ev-meta">${evGlyph("◷")}${esc(fmtEventTime(when))} &nbsp;·&nbsp; by ${esc(o.organizer_name)}</div>` +
+    `<div class="ev-chips">${role}${opPhaseBadge(o.phase)}<span class="ev-chip">${chip}</span></div></div>` +
+    `<div class="ev-meta">${evGlyph("◷")}${esc(fmtEventTime(when))}${o.my_role === "runs" && o.organizer_id === (currentMe || {}).id ? "" : ` &nbsp;·&nbsp; by ${esc(o.organizer_name)}`}</div>` +
     `<div class="ev-meta">${o.session ? sessionCountsLine(o.session, o.phase) : opCountsLine(o.counts, o.phase === "setup")}</div></a>`;
 }
 
@@ -17604,10 +17635,49 @@ async function opsWaitingOnMe() {
     return (d.ops || []).filter(o => o.my_todo > 0);
   } catch { return []; }
 }
-function opsWaitingHtml(ops) {
-  if (!ops.length) return "";
-  return `<div class="op-todo" role="note"><div class="op-todo-h">Waiting on you</div>` + ops.map(o =>
-    `<a href="#/ops/${o.id}">${esc(o.name)}</a> <span class="muted">${o.my_todo} payment${o.my_todo === 1 ? "" : "s"} waiting on you</span>`).join("<br>") + `</div>`;
+// One row per payment with its button (2026-12-05 critique: a count with no
+// direction, amount or person didn't help anyone pay).
+function opsWaitingHtml(ops, actions = true) {
+  const rows = ops.flatMap(o => (o.my_waiting || []).map(w => ({ o, w })));
+  if (!rows.length) return "";
+  const op = o => `<a href="#/ops/${o.id}">${esc(o.name)}</a>`;
+  return `<div class="op-todo" role="note"><div class="op-todo-h">Waiting on you (${rows.length})</div><ul class="op-todo-list">` +
+    rows.map(({ o, w }, i) => {
+      const amt = `<b>${esc(fmtAuec(w.amount))}</b>`;
+      const what = w.action === "send"
+        ? (w.disputed ? `Send the missing ${amt} to <b>${esc(w.who)}</b>` : `Send ${amt} to <b>${esc(w.who)}</b>`)
+        : w.sent ? `<b>${esc(w.who)}</b> sent you ${amt}` : `<b>${esc(w.who)}</b> sends you ${amt}`;
+      const label = w.action === "send" ? (o.session ? "Confirmed sent" : "Mark sent") : "Confirm received";
+      const btn = actions && w.can && !(w.action === "send" && w.disputed)
+        ? `<button type="button" class="ev-btn sm${i ? "" : " primary"}" data-wait="${i}">${label}</button>` : `<a class="ev-btn sm" href="#/ops/${o.id}">Open</a>`;
+      return `<li><span>${what} <span class="muted">· ${op(o)}</span></span>${btn}</li>`;
+    }).join("") + `</ul><span class="muted op-todo-msg" role="status" aria-live="polite"></span></div>`;
+}
+function bindOpsWaiting(ops, redraw) {
+  const rows = ops.flatMap(o => (o.my_waiting || []).map(w => ({ o, w })));
+  document.querySelectorAll("#ops-todo [data-wait]").forEach(b => b.onclick = async () => {
+    const { o, w } = rows[Number(b.dataset.wait)];
+    const body = { action: w.action === "send" ? "sent" : "received" };
+    if (w.tid) body.tid = w.tid;
+    else Object.assign(body, { from_roster: w.from_roster, to_roster: w.to_roster, amount: w.full });
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/ops/${o.id}${o.session ? "/session" : ""}/transfers/mark`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw await r.json().catch(() => ({}));
+      redraw();
+    } catch (err) {
+      b.disabled = false;
+      const m = document.querySelector("#ops-todo .op-todo-msg"); if (m) m.textContent = (err && err.detail) || "Couldn't mark it. Open the op and try there.";
+    }
+  });
+}
+// A closed op in Records: one line, not a full card.
+function opRecordRow(o) {
+  const chip = o.session ? "repeat runs" : o.event_id ? "event" : "one mission";
+  return `<a class="op-rec-row" href="#/ops/${o.id}"><span class="op-rec-name">${esc(o.name)}</span>` +
+    `<span class="muted">${esc(fmtEventTime(o.closed_at || o.ended_at || o.started_at || o.created_at))} · ${chip}` +
+    `${o.my_role === "runs" ? " · you ran it" : o.my_role === "on" ? " · you were on it" : ""}</span></a>`;
 }
 
 async function renderOpsHome() {
@@ -17615,15 +17685,13 @@ async function renderOpsHome() {
   const root = $("ops-root");
   root.innerHTML =
     `<div class="panel"><div class="ev-head"><h2 class="ev-screen-h">OPS</h2></div>` +
-    `<p class="ev-intro">Run a mission and keep an honest record of it: who was there, and every ` +
-    `change anyone made. Scheduled events start theirs from the event page (<b>Run mission</b>); ` +
-    `for a spur-of-the-moment op, start one here.</p>` +
+    `<p class="ev-intro">Run a mission and keep an honest record of it. Scheduled events start theirs with <b>Run mission</b>.</p>` +
     // Start an op sits at the top so it never sinks below a growing list of
     // running ops (user's call 2026-12-05).
-    `<div class="ev-form-card op-quick"><div class="ev-section-h" id="op-q-h">Start an op</div>` +
+    `<form class="ev-form-card op-quick" id="op-q-form"><div class="ev-section-h" id="op-q-h">Start an op</div>` +
       `<div class="op-quick-row">` +
-      `<input id="op-q-name" class="ti" maxlength="120" placeholder="Name, e.g. Tuesday salvage" aria-label="Op name">` +
-      `<select id="op-q-tpl" aria-label="Template"><option value="">No template</option></select></div>` +
+      `<input id="op-q-name" class="ti" maxlength="120" required placeholder="Name, e.g. Tuesday salvage" aria-label="Op name">` +
+      `<select id="op-q-tpl" class="ti" aria-label="Template (optional)"><option value="">No template (optional)</option></select></div>` +
       // One question decides the kind (docs/mission-profit-tracker.md §4.1.1): One mission is today's
       // quick op, pre-selected so anyone who used it before gets the same thing by pressing Start.
       `<div class="op-q-modes" role="radiogroup" aria-labelledby="op-q-h">` +
@@ -17632,25 +17700,29 @@ async function renderOpsHome() {
         `<label class="op-q-mode"><input type="radio" name="op-q-mode" value="repeat">` +
           `<span><b>Repeat runs</b><span class="muted">Same mission over and over. People come and go; each run's take is split among who was on it.</span></span></label>` +
       `</div>` +
-      `<div class="op-quick-row"><button class="ev-btn primary" id="op-q-go">Start</button>` +
-      `<span id="op-q-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span></div></div>` +
+      `<div class="op-quick-row"><button type="submit" class="ev-btn primary" id="op-q-go">Start</button>` +
+      `<span id="op-q-msg" class="muted op-q-msg" role="status" aria-live="polite"></span></div></form>` +
     `<div id="ops-todo"></div>` +
-    `<div class="ev-section-h">Running now</div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
+    `<div class="ev-section-h">Running now <span class="op-count" id="ops-active-n"></span></div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
     `<div id="ops-settling"></div>` +
     `</div>` +
-    `<div class="panel"><h2>🎲 LOOT ROLL</h2>` +
-      `<p class="ev-note">A rare drop and no op running? Roll for it on the spot. Everyone in the roll picks Need, Want or Pass on their own screen, and each roll can be checked right after. ` +
-      `Inside an op, use its Loot panel instead — it's the same tool.</p>` +
-      `<div class="op-quick-row" style="margin-top:8px;"><input id="lr-item" class="ti" maxlength="80" placeholder="What dropped? e.g. Behring S71" aria-label="Item">` +
+    // An occasional tool: one line until it's wanted (2026-12-05 critique).
+    `<div class="panel"><h2>LOOT ROLL</h2>` +
+      `<div class="op-lr-line"><span class="muted">A rare drop and no op running? Roll for it on the spot.</span>` +
+        `<button type="button" class="ev-btn" id="lr-open" aria-expanded="false" aria-controls="lr-form">Roll for it</button></div>` +
+      `<div id="lr-form" hidden>` +
+      `<p class="ev-note">Everyone in the roll picks Need, Want or Pass on their own screen, and each roll can be checked right after. ` +
+      `Inside an op, use its Loot panel instead: it's the same tool.</p>` +
+      `<div class="op-quick-row op-lr-row"><input id="lr-item" class="ti" maxlength="80" placeholder="What dropped? e.g. Behring S71" aria-label="Item">` +
       `<button class="ev-btn primary" id="lr-go">Start roll</button></div>` +
-      `<div class="op-add-grid" style="margin-top:10px;">` +
-        `<div class="ev-field"><label for="lr-member">Who's in — org members</label><input id="lr-member" class="ti" autocomplete="off" placeholder="Type 2+ letters of a name">` +
+      `<div class="op-add-grid">` +
+        `<div class="ev-field"><label for="lr-member">Who's in: org members</label><input id="lr-member" class="ti" autocomplete="off" placeholder="Type 2+ letters of a name">` +
           `<div id="lr-hits" class="op-hits" role="listbox" hidden></div></div>` +
         `<div class="ev-field"><label for="lr-guest">…and guests</label><div class="op-guest-row"><input id="lr-guest" class="ti" maxlength="40" placeholder="Name">` +
           `<button class="ev-btn" id="lr-guest-add">Add</button></div></div></div>` +
-      `<div class="op-deps" id="lr-people" style="margin-top:8px;"></div>` +
+      `<div class="op-deps" id="lr-people"></div>` +
       `<details class="ev-form-card op-add"><summary class="ev-section-h">Mode: <span id="lr-mode-label">${esc(LOOT_MODE_WORD[(fullRules(null).loot || {}).mode] || "Random")}</span></summary>${lootEditorHtml("lr", fullRules(null).loot)}</details>` +
-      `<span id="lr-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span>` +
+      `<span id="lr-msg" class="muted op-q-msg" role="status" aria-live="polite"></span></div>` +
       `<div id="ops-rolls"></div></div>` +
     `<div class="panel"><h2>RECORDS</h2><div class="ev-boardbar"><span class="seg" role="group" aria-label="Which records">` +
       `<button id="ops-rec-all" class="on" aria-pressed="true">All</button>` +
@@ -17662,14 +17734,22 @@ async function renderOpsHome() {
     sel.insertAdjacentHTML("beforeend", (d.templates || []).map(t =>
       `<option value="${esc(t.id)}">${esc(t.name)}${t.builtin ? " (built-in)" : ""}</option>`).join(""));
   });
+  $("lr-open").onclick = () => {
+    $("lr-form").hidden = false; $("lr-open").hidden = true;
+    $("lr-open").setAttribute("aria-expanded", "true"); $("lr-item").focus();
+  };
   const qMode = () => (document.querySelector('input[name="op-q-mode"]:checked') || {}).value || "one";
   // A template seeds an op's rules + contracts; a repeat-runs session has neither.
   document.querySelectorAll('input[name="op-q-mode"]').forEach(x => x.onchange = () => {
     $("op-q-tpl").hidden = qMode() === "repeat";
     $("op-q-name").placeholder = qMode() === "repeat" ? "Name, e.g. Pyro cargo raid" : "Name, e.g. Tuesday salvage";
   });
-  $("op-q-go").onclick = async () => {
-    const msg = $("op-q-msg"); msg.textContent = "Starting…";
+  // A real form: Enter starts it, and it needs a name.
+  $("op-q-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $("op-q-msg");
+    if (!$("op-q-name").value.trim()) { msg.textContent = "Give it a name first."; $("op-q-name").focus(); return; }
+    msg.textContent = "Starting…";
     const mode = qMode();
     try {
       const r = await fetch("/api/ops", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -17689,18 +17769,43 @@ async function renderOpsHome() {
       // Settling isn't running: those ops get their own short list.
       const settling = ops.filter(o => o.phase === "settle");
       ops = ops.filter(o => o.phase !== "settle");
+      const mineFirst = l => [...l.filter(o => o.my_role), ...l.filter(o => !o.my_role)];
       if ($("ops-settling")) $("ops-settling").innerHTML = settling.length
-        ? `<div class="ev-section-h">Settling up</div>${settling.map(opCard).join("")}` : "";
+        ? `<div class="ev-section-h">Settling up <span class="op-count">${settling.length}</span></div>${mineFirst(settling).map(opCard).join("")}` : "";
+      if ($("ops-active-n")) $("ops-active-n").textContent = ops.length || "";
+      // Yours (you run it or you're on it) above everyone else's.
+      const yours = ops.filter(o => o.my_role), others = ops.filter(o => !o.my_role);
+      if ($(el)) $(el).innerHTML = !ops.length ? `<p class="stat-empty">${empty}</p>`
+        : (yours.length && others.length
+          ? `<div class="op-sub-h">Yours</div>${yours.map(opCard).join("")}<div class="op-sub-h">Others in the org</div>${others.map(opCard).join("")}`
+          : ops.map(opCard).join(""));
+      return;
     }
-    if ($(el)) $(el).innerHTML = ops.length ? ops.map(opCard).join("") : `<p class="stat-empty">${empty}</p>`;
+    // Records: one line each, the newest 10, then Show more.
+    if (!$(el)) return;
+    if (!ops.length) { $(el).innerHTML = `<p class="stat-empty">${empty}</p>`; return; }
+    let shown = 10;
+    const draw = () => {
+      $(el).innerHTML = `<div class="op-recs">${ops.slice(0, shown).map(opRecordRow).join("")}</div>` +
+        (ops.length > shown ? `<button type="button" class="ev-btn sm op-rec-more">Show ${Math.min(10, ops.length - shown)} more</button>` : "");
+      const more = $(el).querySelector(".op-rec-more");
+      if (more) more.onclick = () => { shown += 10; draw(); };
+    };
+    draw();
   };
-  opsWaitingOnMe().then(ops => { if ($("ops-todo")) $("ops-todo").innerHTML = opsWaitingHtml(ops); });
-  list("active", "ops-active", "Nothing running. Start an op above, or open an event and choose Run mission.");
-  list("closed", "ops-closed", "No records yet — a closed op lands here.");
+  const drawWaiting = () => opsWaitingOnMe().then(ops => {
+    if (!$("ops-todo")) return;
+    $("ops-todo").innerHTML = opsWaitingHtml(ops);
+    bindOpsWaiting(ops, () => { drawWaiting(); list("active", "ops-active", activeEmpty); });
+  });
+  const activeEmpty = "Nothing running. Start an op above, or open an event and choose Run mission.";
+  drawWaiting();
+  list("active", "ops-active", activeEmpty);
+  list("closed", "ops-closed", "No records yet. A closed op lands here.");
   const seg = (mine) => {
     $("ops-rec-all").classList.toggle("on", !mine); $("ops-rec-all").setAttribute("aria-pressed", String(!mine));
     $("ops-rec-mine").classList.toggle("on", mine); $("ops-rec-mine").setAttribute("aria-pressed", String(mine));
-    list(mine ? "mine" : "closed", "ops-closed", mine ? "You haven't been on a closed op yet." : "No records yet — a closed op lands here.");
+    list(mine ? "mine" : "closed", "ops-closed", mine ? "You haven't been on a closed op yet." : "No records yet. A closed op lands here.");
   };
   $("ops-rec-all").onclick = () => seg(false);
   $("ops-rec-mine").onclick = () => seg(true);
@@ -30113,7 +30218,7 @@ async function loadMyOps() {
     return;
   }
   const s = d.stats || {}, ops = d.ops || [];
-  const waiting = opsWaitingHtml(await opsWaitingOnMe());
+  const waiting = opsWaitingHtml(await opsWaitingOnMe(), false);   // links here; the buttons live on the Ops page
   if (!ops.length) {
     el.innerHTML = waiting + `<div class="muted" style="font-size:12px;">No closed ops yet. Once an op you're on is closed, it's listed here.</div>`;
     return;
