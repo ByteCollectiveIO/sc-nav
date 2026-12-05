@@ -2382,6 +2382,11 @@
   #run-abandon:hover { border-color: var(--bad); }
   .run-onboard { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font-size: 13px; }
   .run-onboard b { color: var(--accent); }
+  /* Run clock: real run time vs the planner's estimate (feeds stats + calibration). */
+  .run-clock { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 4px; font-size: 13px; }
+  .run-clock .t { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+  .run-clock.running .t { color: var(--accent); }
+  .run-clock .hint { font-size: 12px; }
   .run-bar { flex: 1; height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden;
     border: 1px solid var(--border); }
   .run-bar-fill { height: 100%; background: var(--accent); transition: width .25s; }
@@ -11486,6 +11491,10 @@ let routeStartHere = false;     // start from the live show_location position?
 let routeStartArmed = false;    // armed, waiting on the next /showlocation fix
 let runComplete = false;        // showing the terminal "route complete" card
 let lastRunSig = null;          // signature of the last-rendered run (skip no-op redraws)
+// Run clock base: the server's elapsed + when we heard it, so the readout ticks
+// locally without trusting the client's wall clock against the server's.
+let runClockBase = null;        // { elapsed, at (performance.now ms), running }
+let runClockTicker = null;
 let routeHistory = null;        // {runs, stats, session_stats, session_start, picks}
 let rewardByLabel = {};         // contract label -> aUEC payout ("" = ungrouped bucket)
 let routeStatsScope = "session"; // which stats the boxes show: session | recent
@@ -11588,6 +11597,10 @@ function renderRouteHistory() {
       `<div class="stat-card"><div class="n route-warn">${n}</div><div class="k">${k}</div></div>`).join("")
       + `</div>`;
     h += `<div class="route-scope-note">`;
+    // What timed runs say about the planner (the calibration's seed, shown as it grows).
+    if (s.timed_runs && s.time_ratio)
+      h += `<span class="muted">⏱ ${s.timed_runs} timed run${s.timed_runs === 1 ? "" : "s"} took `
+        + `<b>${esc(String(s.time_ratio))}×</b> the planner's estimate (median). Their real time is what TIME and PER HOUR count.</span> `;
     if (scope === "session") {
       h += routeHistory.session_start
         ? `<span class="muted">Session since ${esc(new Date(routeHistory.session_start).toLocaleString())}.</span>`
@@ -11615,6 +11628,8 @@ function renderRouteHistory() {
           : "";
         const meta = [`<b>${r.num_packages}</b> pkg`, `<b>${r.total_scu}</b> SCU`,
                       `<b>${r.num_stops}</b> stops`];
+        if (r.actual_time_s)
+          meta.push(`⏱ <b>${esc(fmtDur(r.actual_time_s))}</b>` + (r.est_time_s ? ` (est ${esc(fmtDur(r.est_time_s))})` : ""));
         if (when) meta.push(esc(when));
         return `<div class="route-recent"><div class="rr-main">`
           + `<div class="rr-title"><span class="rr-ship">${esc(r.ship || "Unknown ship")}</span>${pay}</div>`
@@ -12674,6 +12689,13 @@ function showRunComplete(done) {
     : "";
   box.innerHTML = `<div class="panel route-run-panel"><div class="run-head"><h2>ROUTE COMPLETE</h2></div>`
     + `<p class="route-feasible">✓ All cargo delivered${n ? " across " + n + " stops" : ""}. Nice hauling.</p>`
+    + (done && done.actual_time_s
+      ? `<p class="muted">⏱ Took <b>${esc(fmtDur(done.actual_time_s))}</b>`
+        + (done.est_time_s ? `; the planner estimated ${esc(fmtDur(done.est_time_s))}.` : ".") + `</p>`
+      : done && done.clocked_s != null
+      ? `<p class="muted">⏱ The clock ran ${esc(fmtClock(done.clocked_s))}, too short against the `
+        + `${esc(fmtDur(done.est_time_s))} plan to be the whole run (started late?), so the estimate stands.</p>`
+      : "")
     + follow + `<button id="run-clear" class="active">Plan another route</button></div>`;
   $("run-clear").onclick = clearRun;
   if (inv) $("run-inv-apply").onclick = () => applyRunInventory(done);
@@ -12734,10 +12756,12 @@ async function abandonRun() {
 function runSig(run) {
   if (!run) return "none";
   return [run.id, run.active, run.arrived, run.onboard_scu, run.done,
+    run.clock ? `${run.clock.running}${run.clock.started}` : "",
     run.stops.map(s => s.pickups.concat(s.dropoffs).map(p => p.state).join("")).join("|")].join(":");
 }
 function maybeRenderRun(run) {
   if (runComplete && !run) return;   // keep the completion card up until cleared
+  syncRunClock(run);
   const sig = runSig(run);
   if (sig === lastRunSig) return;
   renderRun(run);
@@ -12844,6 +12868,7 @@ function renderRun(run) {
   h += `<div class="run-onboard"><span class="muted">${esc(run.ship || "ship")}</span>`
     + `<div class="run-bar"><div class="run-bar-fill" style="width:${pct}%"></div></div>`
     + `<span><b>${run.onboard_scu}</b> / ${cap} SCU aboard</span></div>`;
+  if (!run.done) h += runClockHtml(run);
   h += routeStepper(run.stops, run.active);
   if (run.done) {
     h += `<p class="route-feasible">✓ Run complete — all cargo delivered. Fly safe.</p></div>`;
@@ -12882,6 +12907,49 @@ function renderRun(run) {
     cb.onchange = () => patchRun({ group: cb.dataset.group, state: cb.dataset.state });
   });
   box.querySelectorAll("[data-advance]").forEach(b => { b.onclick = () => patchRun({ advance: true }); });
+  box.querySelectorAll("[data-clock]").forEach(b => { b.onclick = () => patchRun({ clock: b.dataset.clock }); });
+  syncRunClock(run);
+}
+
+// ---- run clock ----
+// The planner's time is a nominal model (QT at a fixed speed, 2 min a stop)
+// that testers report is about half the real time. A timed run reports its
+// real time in history, aUEC/hour and the leaderboard, and is what will
+// calibrate the estimate. The last delivery stops the clock server-side.
+function fmtClock(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p2 = (x) => String(x).padStart(2, "0");
+  return h ? `${h}:${p2(m)}:${p2(sec)}` : `${m}:${p2(sec)}`;
+}
+function runClockHtml(run) {
+  const c = run.clock || {}, est = run.est_time_s ? fmtDur(run.est_time_s) : null;
+  const planned = est ? `<span class="muted">planned ~${esc(est)}</span>` : "";
+  if (!c.started)
+    return `<div class="run-clock"><button data-clock="start" class="active">▶ Start clock</button>`
+      + `<span class="muted hint">Start it as you undock, pause for anything that isn't the run. `
+      + `Timed runs show your real aUEC/hour and fix the planner's time estimates.</span></div>`;
+  return `<div class="run-clock${c.running ? " running" : ""}">⏱ <span class="t" id="run-clock-t">${fmtClock(c.elapsed_s)}</span>`
+    + planned + (c.running
+      ? `<button data-clock="pause">⏸ Pause</button>`
+      : `<span class="muted">paused</span><button data-clock="start">▶ Resume</button>`)
+    + `</div>`;
+}
+function runClockNow() {
+  if (!runClockBase) return 0;
+  return runClockBase.elapsed + (runClockBase.running ? (performance.now() - runClockBase.at) / 1000 : 0);
+}
+function syncRunClock(run) {
+  const c = run && !run.done && run.clock;
+  runClockBase = c ? { elapsed: c.elapsed_s || 0, at: performance.now(), running: !!c.running } : null;
+  if (runClockBase && runClockBase.running && !runClockTicker)
+    runClockTicker = setInterval(() => {
+      const el = $("run-clock-t");
+      if (!runClockBase || !runClockBase.running || !el) { clearInterval(runClockTicker); runClockTicker = null; return; }
+      el.textContent = fmtClock(runClockNow());
+    }, 1000);
+  const el = $("run-clock-t");
+  if (el) el.textContent = fmtClock(runClockNow());
 }
 
 // A package checkbox at the active stop. "load" toggles pending<->onboard,

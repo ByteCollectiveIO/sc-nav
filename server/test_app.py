@@ -5218,6 +5218,111 @@ class InventoryPickupTests(unittest.TestCase):
         self.client.delete("/api/route/run")
 
 
+class RunClockTests(unittest.TestCase):
+    """Cargo run clock: the planner's run time is a nominal model that testers
+    report runs ~half of real time, so a run can be timed. Start/pause via
+    PATCH, the last delivery stops it, and a timed run's clocked time replaces
+    the estimate in history + stats. Stops carry done_at as the cursor passes."""
+
+    _IDS = (9_200_001, 9_200_002, 9_200_003)
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls._tmp.close()
+        db.init(Path(cls._tmp.name))
+        cls._a = {"id": "311", "username": "cy", "is_admin": False}
+        cls._orig_session_user = app.session_user
+        app.session_user = lambda request: cls._a
+        app.app.dependency_overrides[app.require_session] = lambda: cls._a
+        cls.client = TestClient(app.app)
+        for pid in cls._IDS:
+            app.nav.pois[pid] = app.nav_core.Poi(
+                id=pid, name=f"Clock Test {pid}", system="Stanton", container_name=None,
+                type="Orbital Station", local_km=None, global_m=(float(pid) * 1e3, 0.0, 0.0),
+                latitude=None, longitude=None, height_m=None, qt_marker=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        for pid in cls._IDS:
+            app.nav.pois.pop(pid, None)
+        app.app.dependency_overrides.clear()
+        app.session_user = cls._orig_session_user
+        Path(cls._tmp.name).unlink(missing_ok=True)
+
+    def _start(self):
+        a, b, c = self._IDS
+        app._rate_hits.clear()
+        r = self.client.post("/api/route/run", json={
+            "usable_scu": 100, "avoid_mode": "ignore", "rewards": {"": 90000},
+            "packages": [{"id": "p1", "commodity": "Iron", "scu": 10, "from_id": a, "to_id": b},
+                         {"id": "p2", "commodity": "Iron", "scu": 10, "from_id": a, "to_id": c}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["run"]
+
+    def _finish(self, run):
+        d = None
+        for s in run["stops"]:
+            for p in s["pickups"]:
+                d = self.client.patch("/api/route/run", json={"package_id": str(p["id"]),
+                                                              "state": "delivered"}).json()
+        self.assertTrue(d["completed"])
+        return d
+
+    def test_clock_starts_pauses_and_resumes(self):
+        run = self._start()
+        self.assertEqual(run["clock"], {"running": False, "elapsed_s": 0.0, "started": False})
+        self.assertGreater(run["est_time_s"], 0)
+        run = self.client.patch("/api/route/run", json={"clock": "start"}).json()["run"]
+        self.assertTrue(run["clock"]["running"])
+        run = self.client.patch("/api/route/run", json={"clock": "start"}).json()["run"]   # double-tap
+        self.assertEqual(len(app.hub.get(self._a).run["clock"]["segments"]), 1)
+        run = self.client.patch("/api/route/run", json={"clock": "pause"}).json()["run"]
+        self.assertFalse(run["clock"]["running"])
+        self.assertTrue(run["clock"]["started"])
+        r = self.client.patch("/api/route/run", json={"clock": "stop"})
+        self.assertEqual(r.status_code, 422)
+        self.client.delete("/api/route/run")
+
+    def test_a_timed_run_reports_its_clocked_time(self):
+        self._start()
+        self.client.patch("/api/route/run", json={"clock": "start"})
+        # 40 minutes of clock, without waiting 40 minutes
+        sess = app.hub.get(self._a)
+        t0 = (datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat()
+        sess.run["clock"]["segments"][0][0] = t0
+        done = self._finish(sess.run_view())
+        self.assertAlmostEqual(done["completed_run"]["actual_time_s"], 2400, delta=5)
+        self.assertGreater(done["completed_run"]["est_time_s"], 0)
+        stored = [r for r in db.list_all_completed_runs() if r.get("discord_id") == "311"][0]
+        self.assertAlmostEqual(stored["actual_time_s"], 2400, delta=5)
+        self.assertFalse(app.nav_core.run_clock_running(stored["clock"]))   # last delivery stopped it
+        self.assertTrue(all(s.get("done_at") for s in stored["stops"]))
+        hist = self.client.get("/api/route/history").json()
+        last = hist["runs"][0]
+        self.assertAlmostEqual(last["actual_time_s"], 2400, delta=5)
+        self.assertAlmostEqual(last["auec_per_hour"], 90000 / (2400 / 3600), delta=200)
+        self.assertEqual(hist["stats"]["timed_runs"], 1)
+        self.assertIsNotNone(hist["stats"]["time_ratio"])
+
+    def test_a_clock_started_at_the_last_stop_keeps_the_estimate(self):
+        run = self._start()
+        self.client.patch("/api/route/run", json={"clock": "start"})
+        done = self._finish(run)["completed_run"]
+        self.assertIsNone(done["actual_time_s"])
+        self.assertLess(done["clocked_s"], 60)
+        stored = [r for r in db.list_all_completed_runs() if r.get("discord_id") == "311"][0]
+        self.assertNotIn("actual_time_s", stored)
+        self.assertIn("clock", stored)                 # the raw clock is kept
+
+    def test_an_untimed_run_keeps_the_estimate(self):
+        run = self._start()
+        self._finish(run)
+        stored = [r for r in db.list_all_completed_runs() if r.get("discord_id") == "311"][0]
+        self.assertNotIn("actual_time_s", stored)
+        self.assertNotIn("clock", stored)
+
+
 class InventoryQualityTests(unittest.TestCase):
     """Lot quality (#151): SC 4.10 keeps Q0–1000 on every commodity and stacks
     each value separately, so quality is part of a holding's identity. Two lots

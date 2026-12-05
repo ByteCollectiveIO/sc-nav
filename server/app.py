@@ -2632,6 +2632,24 @@ class Session:
         elif self.system:
             ns["system"] = self.system
         self.nav_state = ns
+        self._stamp_run_arrival(ns)
+
+    def _stamp_run_arrival(self, ns: dict) -> None:
+        """First fix inside the active stop's arrival radius = when the pilot
+        got there (needs the watcher). Stamped once per stop, persisted once."""
+        run, view = self.run, ns.get("run")
+        if not run or not view or not view.get("arrived"):
+            return
+        k = run["active"]
+        # An off-loop build can land after the cursor moved: only stamp the stop it saw.
+        if view.get("active") != k or k >= len(run["stops"]) or run["stops"][k].get("arrived_at"):
+            return
+        run["stops"][k]["arrived_at"] = datetime.now(timezone.utc).isoformat()
+        view["stops"][k]["arrived_at"] = run["stops"][k]["arrived_at"]
+        try:
+            db.update_run(self.user["id"], run["id"], run)
+        except Exception as exc:
+            print(f"[sc-nav] run arrival stamp save failed: {exc}")
 
     def system_fresh(self) -> bool:
         """True while the sticky system's container confirmation is recent
@@ -2724,6 +2742,8 @@ class Session:
             "arrived": active < len(run["stops"]) and self._arrived_at_active(ns),
             "onboard_scu": round(self.onboard_scu(), 2),
             "stops": stops,
+            "est_time_s": run.get("total_time_s"),
+            "clock": nav_core.run_clock_view(run.get("clock"), time.time()),
         }
 
     def trade_run_view(self, ns: dict | None = None) -> dict | None:
@@ -6758,6 +6778,7 @@ class RunPatchIn(BaseModel):
     group: str | None = Field(default=None, max_length=_PKG_ID_MAX)  # set every package of a group
     state: str | None = None       # pending | onboard | delivered
     advance: bool = False          # force past the current stop (partial load)
+    clock: Literal["start", "pause"] | None = None   # run clock: start/resume | pause
 
 
 def _point_at_active_stop(sess: "Session") -> None:
@@ -6891,12 +6912,30 @@ async def patch_run(body: RunPatchIn, user: dict = Depends(require_session)):
                 if body.package_id not in run["packages"]:
                     raise HTTPException(status_code=404, detail="unknown package")
                 run["packages"][body.package_id]["state"] = body.state
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if body.clock is not None:
+            run["clock"] = nav_core.run_clock_apply(run.get("clock"), body.clock, now_iso)
+        was_active = run["active"]
         if body.advance and run["active"] < len(run["stops"]):
             run["active"] += 1
             _point_at_active_stop(sess)
         completed = _advance_run(sess)
+        # Each stop the cursor passed is done now: with the watcher's arrived_at
+        # this splits a run's time into flight vs time at the stop.
+        for k in range(was_active, min(run["active"], len(run["stops"]))):
+            run["stops"][k].setdefault("done_at", now_iso)
         finished = {"id": run["id"], "inventory": run.get("inventory")} if completed else None
         if completed:
+            # The last delivery stops the clock; a timed run's clocked time
+            # replaces the estimate in every stat (nav_core.run_time_s).
+            if run.get("clock"):
+                run["clock"] = nav_core.run_clock_apply(run["clock"], "pause", now_iso)
+                clocked = nav_core.run_clock_elapsed_s(run["clock"], time.time())
+                if nav_core.run_clock_counts(clocked, run.get("total_time_s")):
+                    run["actual_time_s"] = round(clocked, 1)
+                finished["clocked_s"] = round(clocked, 1)
+            finished.update(actual_time_s=run.get("actual_time_s"),
+                            est_time_s=run.get("total_time_s"))
             db.complete_run(user["id"], run["id"],
                             datetime.now(timezone.utc).isoformat(), run)
             # Ping the channel if this haul just set a new org record. Compare
@@ -7022,9 +7061,10 @@ def _run_summary(run: dict) -> dict:
             "group": p.get("group"), "group_scu": p.get("group_scu"),
         })
     reward = nav_core.run_total_reward(run)
-    t = run.get("total_time_s")
+    t = nav_core.run_time_s(run)
     return {
         "id": run.get("id"), "ship": run.get("ship"),
+        "est_time_s": run.get("total_time_s"), "actual_time_s": run.get("actual_time_s"),
         "started_at": run.get("started_at"), "completed_at": run.get("completed_at"),
         "usable_scu": run.get("usable_scu"),
         "num_stops": len(run.get("stops", [])), "num_packages": len(pkgs),
