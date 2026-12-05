@@ -3125,8 +3125,8 @@ def update_op(op_id: int, fields: dict, at: str) -> bool:
 
 
 def delete_op(op_id: int) -> bool:
-    """Discard an op with its roster + log. The caller allows this ONLY in
-    setup (before it ever went live), so no record of a real op is lost."""
+    """Delete an op with everything on it. A one-mission op only in setup;
+    a repeat-runs session at any point (`_session_can_delete`)."""
     with _lock, _conn:
         _conn.execute("DELETE FROM op_contract_ticks WHERE contract_id IN "
                       "(SELECT id FROM op_contracts WHERE op_id=?)", (op_id,))
@@ -3136,8 +3136,10 @@ def delete_op(op_id: int) -> bool:
             _conn.execute(f"DELETE FROM {t} WHERE op_id=?", (op_id,))
         _conn.execute("DELETE FROM op_roster WHERE op_id=?", (op_id,))
         _conn.execute("DELETE FROM op_log WHERE op_id=?", (op_id,))
-        # A repeat-runs session takes its runs and stints with it.
+        # A repeat-runs session takes its runs, stints and loot log with it.
+        # (Payment screenshots are orphaned and go with the hourly file sweep.)
         _conn.execute("DELETE FROM op_stints WHERE session_id=?", (op_id,))
+        _conn.execute("DELETE FROM op_loot_log WHERE session_id=?", (op_id,))
         _conn.execute("DELETE FROM operations WHERE session_id=?", (op_id,))
         cur = _conn.execute("DELETE FROM operations WHERE id=?", (op_id,))
     return cur.rowcount > 0

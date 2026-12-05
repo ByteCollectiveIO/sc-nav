@@ -608,8 +608,12 @@ Slice 1 (session + crew board):
 - `operations.sold_at` marks a run sold; slice 1 only sets it for No take.
 - The generic op routes refuse a session or a run (409, `_require_op`
   kinds). The session has its own routes under `/api/ops/{id}/session/…`
-  (tap, undo, retime, run-done, `runs/{rid}/no-take`, end, and DELETE to
-  discard while run #1 is the only run). `GET /api/ops/{id}` answers with
+  (tap, undo, retime, run-done, `runs/{rid}/no-take`, end, and DELETE).
+  DELETE removes the session with everything on it: whoever runs it can at
+  any point until it's closed, an admin any time (user's call 2026-12-05:
+  test runs, mistakes and stale sessions mustn't pile up;
+  `_session_can_delete`, view `can_discard`). The page asks for the
+  session's name once anything is on the record. `GET /api/ops/{id}` answers with
   the session view; a run's id shows its session.
 - Ending a session drops the current run if nobody has a share of it yet
   (Run done tapped just before End session), instead of recording an empty

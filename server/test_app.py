@@ -2513,6 +2513,47 @@ class RepeatRunsApiTests(_RepeatRunsHarness):
     runs, the crew board's on/off taps (undo, "Earlier…", bounce merge), Run
     done, No take, ending and discarding a session."""
 
+    def test_delete_session_any_time_admin_after_close(self):
+        # User's call 2026-12-05: the leader deletes a session at any point
+        # until it's closed (test runs, mistakes); an admin any time.
+        v = self._start()
+        sid = v["id"]
+        self.now += 900
+        self.client.post(f"/api/ops/{sid}/session/run-done")
+        run1 = self.client.get(f"/api/ops/{sid}").json()["runs"][0]["id"]
+        me = self.client.get(f"/api/ops/{sid}").json()["money"]["my_roster_id"]
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/loot", json={
+            "run_id": run1, "item": "Gold", "qty": 10, "unit": "scu"}).status_code, 200)
+        self.assertEqual(self.client.post(f"/api/ops/{sid}/session/sales", json={
+            "kind": "income", "amount": 1000, "roster_id": me, "runs": [run1]}).status_code, 200)
+        self.client.post(f"/api/ops/{sid}/session/end")
+        # Ended (settling), with a sale, loot and two runs: still deletable.
+        self.assertEqual(self.client.delete(f"/api/ops/{sid}/session").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/ops/{sid}").status_code, 404)
+        self.assertEqual(db.list_session_runs(sid), [])
+        self.assertEqual(db.list_op_stints(sid), [])
+        with db._lock:
+            left = [db._conn.execute(f"SELECT COUNT(*) FROM {t} WHERE {c}=?", (sid,)).fetchone()[0]
+                    for t, c in (("op_loot_log", "session_id"), ("op_ledger", "op_id"), ("op_roster", "op_id"),
+                                 ("op_log", "op_id"), ("operations", "session_id"))]
+        self.assertEqual(left, [0, 0, 0, 0, 0])
+        # Closed: the leader can't, an admin can.
+        s2 = self._start("closed one")["id"]
+        self.now += 900
+        self.client.post(f"/api/ops/{s2}/session/end")
+        db.update_op(s2, {"phase": "closed"}, "2026-12-05T00:00:00+00:00")
+        v = self.client.get(f"/api/ops/{s2}").json()                 # leader, not an admin
+        self.assertFalse(v["can_discard"])
+        self.assertEqual(self.client.delete(f"/api/ops/{s2}/session").status_code, 403)
+        self._as("3", admin=True)
+        self.assertTrue(self.client.get(f"/api/ops/{s2}").json()["can_discard"])
+        self.assertEqual(self.client.delete(f"/api/ops/{s2}/session").status_code, 200)
+        # Crew can't delete.
+        self._as("1")
+        s3 = self._start("crew can't")["id"]
+        self._as("2")
+        self.assertEqual(self.client.delete(f"/api/ops/{s3}/session").status_code, 403)
+
     def test_start_an_op_repeat_runs_opens_a_live_session(self):
         v = self._start()
         self.assertEqual((v["kind"], v["phase"], v["name"]), ("session", "live", "Pyro cargo raid"))
@@ -2629,7 +2670,7 @@ class RepeatRunsApiTests(_RepeatRunsHarness):
         v = self.client.get(f"/api/ops/{sid}").json()
         self.assertEqual({c["name"]: c["attendance"] for c in v["runs"][1]["crew"]},
                          {"Kestrel": "present", "Rook": "present", "Vex": "left_early"})
-        self.assertFalse(v["can_discard"])
+        self.assertTrue(v["can_discard"])                           # deletable any time now
         self.assertIn("marked run #1 done (2 with a share)", [e["text"] for e in v["log"]])
 
     def test_no_take_end_and_discard(self):
@@ -2645,7 +2686,6 @@ class RepeatRunsApiTests(_RepeatRunsHarness):
         v = self.client.post(f"/api/ops/{sid}/session/runs/{run1}/no-take",
                              json={"undo": True}).json()
         self.assertFalse(v["runs"][0]["no_take"])
-        self.assertEqual(self.client.delete(f"/api/ops/{sid}/session").status_code, 409)
         self._tap(sid, "on", discord_id="2")
         self.now += 600
         v = self.client.post(f"/api/ops/{sid}/session/end").json()

@@ -13282,8 +13282,7 @@ def _session_view(op: dict, user: dict) -> dict:
         "crew": crew, "runs": runs, "money": money, "my_todo": money["my_todo"],
         "stints": [{"id": x["id"], "roster_id": x["roster_id"], "in_at": x["in_at"],
                     "out_at": x["out_at"]} for x in stints],
-        "can_discard": (_op_can_manage(op, user) and op["phase"] == "live"
-                        and len(runs) == 1),
+        "can_discard": _session_can_delete(op, user),
         "closed_at": op.get("closed_at"),
         "receipts": _ops_notify_category() is not None,
         "log": [{"id": e["id"], "at": e["created_at"], "kind": e["kind"],
@@ -13752,15 +13751,22 @@ async def _session_idle_sweep() -> int:
     return n
 
 
+def _session_can_delete(op: dict, user: dict) -> bool:
+    """Who can delete a session outright (user's call 2026-12-05: test runs,
+    mistakes and stale sessions mustn't pile up): whoever runs it, at any
+    point until it's closed; an admin, any time (housekeeping)."""
+    return _op_can_manage(op, user) and (op["phase"] != "closed" or bool(user.get("is_admin")))
+
+
 @app.delete("/api/ops/{op_id}/session")
 async def session_discard(op_id: int, user: dict = Depends(require_session)):
-    """Throw away a session started by mistake — only while run #1 is still
-    going (no run is on the record yet)."""
+    """Delete a session with its runs, stints, loot, sales and payments. The
+    page asks first, and asks for the name once anything is on the record."""
     op = _require_session_op(op_id, user)
-    runs = db.list_session_runs(op_id)
-    if op["phase"] != "live" or len(runs) > 1:
-        raise HTTPException(status_code=409,
-                            detail="a run is already on the record — end the session instead")
+    if not _session_can_delete(op, user):
+        raise HTTPException(status_code=403, detail="only an admin can delete a closed session")
+    print(f"[sc-nav] session {op_id} ({op['name']!r}, {op['phase']}, "
+          f"{len(db.list_session_runs(op_id))} runs) deleted by {user['id']}", flush=True)
     db.delete_op(op_id)
     await _op_changed(op_id)
     return {"ok": True}
