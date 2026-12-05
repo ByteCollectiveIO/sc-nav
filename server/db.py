@@ -1141,6 +1141,9 @@ def init(db_path) -> None:
         _ensure_column("op_ledger", "covers", "TEXT")
         _ensure_column("op_ledger", "closes", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column("op_ledger", "loot", "TEXT")     # JSON list of op_loot_log ids a sale sold
+        # A repeat-runs leader's typed payout for one person (aUEC, whole
+        # session); everyone else shares the rest. NULL = the normal split.
+        _ensure_column("op_roster", "pay_fixed", "INTEGER")
         _conn.execute("CREATE INDEX IF NOT EXISTS operations_session "
                       "ON operations(session_id)")
         # Personal vs org goals + blueprint-seeded craft goals (#14.2). A goal is
@@ -3265,7 +3268,7 @@ def get_op_roster_row(rid: int) -> dict | None:
 
 
 _OP_ROSTER_EDITABLE = ("attendance", "joined_at", "left_at", "share_override",
-                       "share_reason")
+                       "share_reason", "pay_fixed")
 
 
 def update_op_roster(rid: int, fields: dict, at: str) -> bool:

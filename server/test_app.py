@@ -2610,8 +2610,8 @@ class RepeatRunsApiTests(_RepeatRunsHarness):
         self.now += 300
         vex = self._person(self._tap(sid, "on", discord_id="2")["view"], "Vex")["roster_id"]
         self.now += 1500
-        self._tap(sid, "on", discord_id="3")         # 60 s before Run done: no share of #1
-        self.now += 60
+        self._tap(sid, "on", discord_id="3")         # 20 s before Run done: an edge, no share of #1
+        self.now += 20
         r = self.client.post(f"/api/ops/{sid}/session/run-done")
         self.assertEqual(r.status_code, 200, r.text)
         v = r.json()
@@ -18833,14 +18833,15 @@ class RepeatRunsLootApiTests(_RepeatRunsHarness):
         self.assertFalse(any(x["sold"] for x in self._lines(v, 1)))
         self.assertEqual(v["runs"][0]["state"], "unsold")
 
-    def test_mixed_units_split_evenly_and_part_sales_keep_lines_open(self):
+    def test_mixed_units_split_by_run_length_and_part_sales_keep_lines_open(self):
         sid, v = self._two_runs_with_loot()
         gold1 = self._lines(v, 1)[0]["id"]
         crates = self._lines(v, 2)[1]["id"]
         k = self._person(v, "Kestrel")["roster_id"]
         v = self._sale(sid, kind="income", amount=100_000, roster_id=k, loot=[gold1, crates],
                        split="carried", closes=False)
-        self.assertEqual((v["runs"][0]["pot"], v["runs"][1]["pot"]), (50_000, 50_000))
+        # SCU + pieces can't be added up: by run length instead (960 s : 900 s).
+        self.assertEqual((v["runs"][0]["pot"], v["runs"][1]["pot"]), (51_613, 48_387))
         self.assertFalse(self._lines(v, 1)[0]["sold"])                   # a part sale
         self.assertEqual([r["state"] for r in v["runs"][:2]], ["part_sold", "part_sold"])
 
@@ -18986,3 +18987,79 @@ class RepeatRunsDeleteRunApiTests(_RepeatRunsHarness):
         r = self.client.post(f"/api/ops/{sid}/session/sales",
                              json={"kind": "income", "amount": 100, "roster_id": k, "runs": [v["runs"][0]["id"]]})
         self.assertEqual(r.status_code, 200, r.text)
+
+
+class RepeatRunsLengthSplitApiTests(_RepeatRunsHarness):
+    def test_split_by_run_length(self):
+        # A 1-minute run doesn't get as much as a 9-minute one (session 9 on dev).
+        sid = self._start()["id"]
+        self.now += 60
+        self.client.post(f"/api/ops/{sid}/session/run-done")
+        self.now += 540
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        k = self._person(v, "Kestrel")["roster_id"]
+        r1, r2 = v["runs"][0]["id"], v["runs"][1]["id"]
+        v = self.client.post(f"/api/ops/{sid}/session/sales", json={
+            "kind": "income", "amount": 10_000, "roster_id": k, "runs": [r1, r2], "split": "length"}).json()
+        self.assertEqual((v["runs"][0]["pot"], v["runs"][1]["pot"]), (1_000, 9_000))
+        sale = next(e for e in v["money"]["sales"] if e["amount"] == 10_000)
+        self.assertEqual(sale["parts"], {"1": 1_000, "2": 9_000})
+
+
+class RepeatRunsSetPayApiTests(_RepeatRunsHarness):
+    """The leader types what someone gets for the session."""
+
+    def _sold(self):
+        sid = self._start()["id"]
+        self._tap(sid, "on", discord_id="2")
+        self.now += 600
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        k = self._person(v, "Kestrel")["roster_id"]
+        v = self.client.post(f"/api/ops/{sid}/session/sales", json={
+            "kind": "income", "amount": 10_000, "roster_id": k, "runs": [v["runs"][0]["id"]]}).json()
+        return sid, v
+
+    def _pay(self, sid, rid, amount, code=200, reason=None):
+        r = self.client.put(f"/api/ops/{sid}/session/pay/{rid}", json={"amount": amount, "reason": reason})
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def _earned(self, v):
+        return {p["name"]: p["share"] for p in v["money"]["people"]}
+
+    def test_type_an_amount_then_go_back_to_the_split(self):
+        sid, v = self._sold()
+        self.assertTrue(v["money"]["can_set_pay"])
+        vex = self._person(v, "Vex")["roster_id"]
+        v = self._pay(sid, vex, 7_000, reason="flew the ship")
+        self.assertEqual(self._earned(v), {"Kestrel": 3_000, "Vex": 7_000})
+        p = next(x for x in v["money"]["people"] if x["name"] == "Vex")
+        self.assertTrue(p["fixed"]); self.assertEqual(p["fixed_reason"], "flew the ship")
+        self.assertEqual([t["amount"] for t in v["money"]["transfers"]], [7_000])
+        log = [e for e in v["log"] if e["kind"] == "pay_set"]
+        self.assertEqual(log[-1]["text"], "set Vex's pay to 7,000 aUEC")
+        v = self._pay(sid, vex, None)
+        self.assertEqual(self._earned(v), {"Kestrel": 5_000, "Vex": 5_000})
+        self.assertEqual(v["log"][-1]["text"], "put Vex back on the split")
+
+    def test_refused_when_it_doesnt_fit_or_for_crew(self):
+        sid, v = self._sold()
+        k, vex = self._person(v, "Kestrel")["roster_id"], self._person(v, "Vex")["roster_id"]
+        self.assertIn("more than the 10,000", self._pay(sid, vex, 12_000, 409)["detail"])
+        self._pay(sid, vex, 4_000)
+        self.assertIn("add up to 10,000", self._pay(sid, k, 4_000, 409)["detail"])
+        self._as("2")
+        self._pay(sid, vex, 1, 403)
+
+    def test_a_voided_sale_drops_amounts_that_no_longer_fit(self):
+        sid, v = self._sold()
+        vex = self._person(v, "Vex")["roster_id"]
+        self._pay(sid, vex, 8_000)
+        sale = v["money"]["sales"][0]["id"]
+        k = self._person(v, "Kestrel")["roster_id"]
+        r1 = v["runs"][0]["id"]
+        self.client.post(f"/api/ops/{sid}/session/sales/{sale}/void", json={"reason": "typo"})
+        v = self.client.post(f"/api/ops/{sid}/session/sales", json={
+            "kind": "income", "amount": 6_000, "roster_id": k, "runs": [r1]}).json()
+        self.assertTrue(v["money"]["fixed_ignored"])
+        self.assertEqual(self._earned(v), {"Kestrel": 3_000, "Vex": 3_000})

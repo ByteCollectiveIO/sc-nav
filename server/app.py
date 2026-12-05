@@ -11305,6 +11305,9 @@ def _op_log_text(e: dict) -> str:
             return (f"ended the session after {p['idle_h']} h with no activity{out}"
                     f" at its last activity, {_hhmm(p['at'])}")
         return "ended the session" + out
+    if k == "pay_set":
+        return (f"put {p.get('name')} back on the split" if p.get("to") is None
+                else f"set {p.get('name')}'s pay to {p.get('to'):,} aUEC")
     if k == "run_delete":
         return (f"deleted run #{p.get('run')}; its time went to "
                 f"{'run #' + str(p.get('into')) if p.get('run') != 1 else 'the next run, now #1'}")
@@ -13114,6 +13117,16 @@ def _session_runs(sid: int, now: float, names: dict, stints: list[dict] | None =
     return runs
 
 
+def _session_split_of(crews: dict, live: list[dict], roster: list[dict], fixed: dict | None = None) -> dict:
+    """nav_core.session_split over live ledger rows, with the leader's typed
+    payouts (`op_roster.pay_fixed`) unless `fixed` is given."""
+    if fixed is None:
+        fixed = {r["id"]: r["pay_fixed"] for r in roster if r.get("pay_fixed") is not None}
+    return nav_core.session_split(crews, [
+        {"id": e["id"], "kind": e["kind"], "amount": e["amount"], "holder": e["roster_id"],
+         "covers": e.get("covers") or {}} for e in live], fixed)
+
+
 def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -> dict:
     """Sales, expenses and the ONE payment list of a session (§4.3/§4.5, #51
     slice 2). Every live sale counts, whether or not its runs are fully sold:
@@ -13129,9 +13142,7 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
     by_n = {r["id"]: r["n"] for r in runs}
     crews = {r["id"]: [c["person_id"] for c in r["crew"] if c["share"]]
              for r in runs if not r["current"]}
-    split = nav_core.session_split(crews, [
-        {"id": e["id"], "kind": e["kind"], "amount": e["amount"], "holder": e["roster_id"],
-         "covers": e.get("covers") or {}} for e in live])
+    split = _session_split_of(crews, live, roster)
     loot = db.list_op_haul(sid)
     sold_loot = _session_sold_loot(ledger)
     edit_loot = manage and op["phase"] != "closed"
@@ -13161,7 +13172,8 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
     left = nav_core.op_residual_balances(balances, db.list_op_transfers(sid))
     guests = {r["id"] for r in roster if not r.get("discord_id")}
     people = [{"roster_id": p, "name": names.get(p, "?"), **row, "guest": p in guests,
-               "left": left.get(p, 0), "is_me": p == me}
+               "left": left.get(p, 0), "is_me": p == me,
+               "fixed_reason": next((r.get("share_reason") for r in roster if r["id"] == p and row["fixed"]), None)}
               for p, row in split["rows"].items()]
     people.sort(key=lambda x: (-x["share"], x["name"].casefold()))
     loot_by_id = {x["id"]: x for x in loot}
@@ -13189,8 +13201,14 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
               "can_void": not e.get("voided_at") and op["phase"] != "closed"
                           and (manage or e.get("entered_by") == user["id"])}
              for e in ledger]
+    listed = {x["roster_id"] for x in people}
     return {"totals": split["totals"], "unplaced": split["unplaced"],
             "held_expenses": split["held_expenses"], "people": people,
+            "split_total": split["split_total"], "fixed_ignored": split["fixed_ignored"],
+            "can_set_pay": manage and op["phase"] != "closed" and split["split_total"] > 0,
+            # Crew not in the table (no share anywhere), so a leader can pay them too.
+            "others": [{"roster_id": r["id"], "name": names[r["id"]]} for r in roster
+                       if r["id"] not in listed],
             "sales": sales, "transfers": tx, "my_todo": todo, "my_roster_id": me,
             "can_record": manage and op["phase"] != "closed",
             "categories": list(_OP_EXPENSE_CATEGORIES)}
@@ -13514,6 +13532,54 @@ class SessionNoTakeIn(BaseModel):
     undo: bool = False
 
 
+class SessionPayIn(BaseModel):
+    amount: int | None = Field(default=None, ge=0, le=100_000_000_000)   # None = back to the split
+    reason: str | None = Field(default=None, max_length=_OP_REASON_MAX)
+
+
+@app.put("/api/ops/{op_id}/session/pay/{roster_id}")
+async def session_set_pay(op_id: int, roster_id: int, body: SessionPayIn,
+                          user: dict = Depends(require_session)):
+    """The leader types what one person gets for the whole session (user's
+    call 2026-12-05: editing times on the timeline is the precise way, this
+    is the quick one). Everyone else shares the rest by their normal split.
+    amount None = back to the split. Logged."""
+    op = _require_session_op(op_id, user)
+    if not _op_can_manage(op, user):
+        raise HTTPException(status_code=403, detail="only the leader, a deputy or an admin can change pay")
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="this session is closed")
+    roster = db.list_op_roster(op_id)
+    row = next((r for r in roster if r["id"] == roster_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="unknown person")
+    if body.amount is not None:
+        runs = _session_runs(op_id, time.time(), {r["id"]: _op_row_name(r) for r in roster},
+                             db.list_op_stints(op_id))
+        crews = {r["id"]: [c["person_id"] for c in r["crew"] if c["share"]]
+                 for r in runs if not r["current"]}
+        live = [e for e in db.list_op_ledger(op_id) if not e.get("voided_at")]
+        fixed = {r["id"]: r["pay_fixed"] for r in roster if r.get("pay_fixed") is not None}
+        fixed[roster_id] = body.amount
+        trial = _session_split_of(crews, live, roster, fixed)
+        if trial["fixed_ignored"]:
+            total = _session_split_of(crews, live, roster, {})["split_total"]
+            typed = sum(fixed.values())
+            raise HTTPException(status_code=409, detail=(
+                f"That's {typed:,} aUEC typed in, more than the {total:,} there is to split."
+                if typed > total else
+                f"Everyone's amount is typed in, so they have to add up to {total:,} aUEC (they add up to {typed:,})."))
+    before = row.get("pay_fixed")
+    if before == body.amount:
+        return _session_view(db.get_op(op_id), user)
+    reason = (body.reason or "").strip() or None
+    db.update_op_roster(roster_id, {"pay_fixed": body.amount,
+                                    "share_reason": reason if body.amount is not None else None}, _now_iso())
+    _op_log(op_id, user, "pay_set", {"name": _op_row_name(row), "from": before, "to": body.amount}, reason)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
 def _run_delete_block(run_id: int, ledger: list[dict], haul: list[dict]) -> str | None:
     """Why a run can't be deleted (merged into its neighbour), or None."""
     if any(run_id in (e.get("covers") or {}) for e in ledger if not e.get("voided_at")):
@@ -13688,7 +13754,7 @@ class SessionSaleIn(BaseModel):
     # how to divide it across runs when no typed parts: by what each run
     # carried (same unit only) or evenly.
     loot: list[int] = Field(default_factory=list, max_length=500)
-    split: str = Field(default="even", pattern="^(even|carried)$")
+    split: str = Field(default="even", pattern="^(even|carried|length)$")
 
 
 def _session_sold_loot(ledger: list[dict]) -> set:
@@ -13846,6 +13912,11 @@ async def session_add_sale(op_id: int, body: SessionSaleIn,
         carried = nav_core.loot_carried_weights(lines) if body.split == "carried" else None
         if carried is not None and set(carried) == set(ids):
             covers = {rid: carried[rid] for rid in ids}
+        elif body.split in ("length", "carried"):
+            # By each run's length (mixed-unit loot falls back here too): a
+            # 1-minute run doesn't get as much as a 40-minute one.
+            covers = {rid: max(1, int(round((derived[rid]["ended_at"] or time.time())
+                                            - derived[rid]["started_at"]))) for rid in ids}
         else:
             covers = {rid: 1 for rid in ids}
     cat = None

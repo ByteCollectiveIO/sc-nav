@@ -8742,15 +8742,23 @@ class RepeatRunTests(unittest.TestCase):
         self.assertEqual(nav_core.check_stint(s, 1, T + 600, T + 600, T, T + 3000, True)["error"],
                          "before_in")
 
-    def test_a_run_shorter_than_the_floor_pays_whoever_was_on_all_of_it(self):
-        # A 90 s run: on for all of it = a share; on for 30 s of it = none.
+    def test_anyone_present_is_paid_and_only_an_edge_overlap_is_not(self):
+        # Session 9 on dev: an 82 s run, two people checked in 10-17 s late.
         st = [{"person_id": "a", "in_at": 0, "out_at": None},
-              {"person_id": "b", "in_at": 60, "out_at": None}]
-        rows = {r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 90)}
-        self.assertEqual(rows, {"a": 1, "b": 0})
-        # A normal-length run keeps the 2-minute floor exactly.
-        st = [{"person_id": "a", "in_at": 0, "out_at": 119}]
-        self.assertEqual(nav_core.run_crew(st, 0, 600)[0]["share"], 0)
+              {"person_id": "b", "in_at": 10, "out_at": None},
+              {"person_id": "c", "in_at": 17, "out_at": None},
+              {"person_id": "d", "in_at": 60, "out_at": None}]      # still checked on 22 s in: an edge
+        rows = {r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 82)}
+        self.assertEqual(rows, {"a": 1, "b": 1, "c": 1, "d": 0})
+        # A run shorter than the floor pays whoever was on for all of it.
+        st = [{"person_id": "a", "in_at": 0, "out_at": None},
+              {"person_id": "b", "in_at": 10, "out_at": None}]
+        self.assertEqual({r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 20)},
+                         {"a": 1, "b": 0})
+        # The floor is exactly RUN_SHARE_S on a normal run.
+        for secs, share in ((29, 0), (30, 1)):
+            st = [{"person_id": "a", "in_at": 0, "out_at": secs}]
+            self.assertEqual(nav_core.run_crew(st, 0, 600)[0]["share"], share)
 
     def test_run_crew_equal_shares_and_labels(self):
         start, end = self.T0, self.T0 + 3600
@@ -8758,9 +8766,9 @@ class RepeatRunTests(unittest.TestCase):
             {"person_id": "a", "in_at": self.T0 - 600, "out_at": None},          # whole run
             {"person_id": "b", "in_at": self.T0 + 1200, "out_at": None},         # joined late
             {"person_id": "c", "in_at": self.T0, "out_at": self.T0 + 1800},      # left early
-            {"person_id": "d", "in_at": end - 60, "out_at": None},               # tapped on at Run done
-            {"person_id": "e", "in_at": self.T0 + 600, "out_at": self.T0 + 700},  # two short stints
-            {"person_id": "e", "in_at": self.T0 + 900, "out_at": self.T0 + 950},  # add up to 150 s
+            {"person_id": "d", "in_at": end - 20, "out_at": None},               # tapped on at Run done
+            {"person_id": "e", "in_at": self.T0 + 600, "out_at": self.T0 + 615},  # two short stints
+            {"person_id": "e", "in_at": self.T0 + 900, "out_at": self.T0 + 920},  # add up to 35 s
             {"person_id": "f", "in_at": self.T0 - 900, "out_at": self.T0 - 10},  # before the run
         ]
         crew = {c["person_id"]: c for c in nav_core.run_crew(stints, start, end)}
@@ -8772,7 +8780,7 @@ class RepeatRunTests(unittest.TestCase):
         self.assertEqual(crew["c"]["attendance"], "left_early")
         self.assertIsNone(crew["d"]["attendance"])
         self.assertEqual(crew["a"]["seconds"], 3600)
-        self.assertEqual(crew["e"]["seconds"], 150)
+        self.assertEqual(crew["e"]["seconds"], 35)
         # Rows come in order of first arrival on the run.
         self.assertEqual([c["person_id"] for c in nav_core.run_crew(stints, start, end)],
                          ["a", "c", "e", "b", "d"])
@@ -9232,3 +9240,40 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main(verbosity=1)
 
+
+
+class SessionSplitFixedTests(unittest.TestCase):
+    """A leader types what someone gets; everyone else shares the rest
+    (user's call 2026-12-05)."""
+
+    def _split(self, fixed):
+        crews = {1: ["a", "b", "c"]}
+        sale = {"id": 1, "kind": "income", "amount": 10_000, "holder": "a", "covers": {1: 1}}
+        return nav_core.session_split(crews, [sale], fixed)
+
+    def test_typed_amount_and_the_rest_shared(self):
+        out = self._split({"b": 5_000})
+        rows = out["rows"]
+        self.assertEqual({p: r["share"] for p, r in rows.items()}, {"a": 2_500, "b": 5_000, "c": 2_500})
+        self.assertTrue(rows["b"]["fixed"]); self.assertFalse(rows["a"]["fixed"])
+        self.assertEqual(sum(r["balance"] for r in rows.values()), 0)
+        self.assertFalse(out["fixed_ignored"])
+
+    def test_someone_with_no_share_can_be_paid(self):
+        rows = self._split({"d": 1_000})["rows"]
+        self.assertEqual(rows["d"]["share"], 1_000)
+        self.assertEqual(rows["a"]["share"] + rows["b"]["share"] + rows["c"]["share"], 9_000)
+
+    def test_zero_takes_someone_off(self):
+        rows = self._split({"c": 0})["rows"]
+        self.assertEqual({p: r["share"] for p, r in rows.items()}, {"a": 5_000, "b": 5_000, "c": 0})
+
+    def test_amounts_that_dont_fit_fall_back_to_the_split(self):
+        for fixed in ({"a": 11_000}, {"a": 3_000, "b": 3_000, "c": 3_000}):
+            out = self._split(fixed)
+            self.assertTrue(out["fixed_ignored"])
+            self.assertEqual(out["rows"]["a"]["share"], 3_334)
+        # Everyone typed AND it adds up exactly: fine.
+        out = self._split({"a": 4_000, "b": 3_000, "c": 3_000})
+        self.assertFalse(out["fixed_ignored"])
+        self.assertEqual(out["rows"]["a"]["share"], 4_000)

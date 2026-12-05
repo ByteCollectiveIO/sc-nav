@@ -3235,6 +3235,14 @@
   .rs-note { font-size: 12px; margin-top: 10px; }
   .rs-end { display: flex; gap: 8px; margin-top: 14px; }
   .rs-undo-run { margin-left: auto; color: var(--dim); }
+  .rs-paybtn { margin-left: 4px; padding: 0 6px; color: var(--dim); }
+  .rs-fixed { margin-left: 4px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent);
+    border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
+  .rs-payedit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .rs-pay-in { width: 120px; text-align: right; }
+  .rs-pay-err { display: block; color: var(--bad); font-size: 12px; text-align: right; }
+  .rs-pay-err:empty { display: none; }
+  .rs-pay-other { width: auto; margin-left: 8px; padding: 3px 6px; font-size: 12px; }
   .rs-now { border: 1px solid var(--border); border-radius: 6px; padding: 4px 14px 10px; margin: 10px 0 14px; }
   .rs-sub-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 4px; }
   .rs-loot-list { list-style: none; margin: 0 0 6px; padding: 0; }
@@ -18613,7 +18621,7 @@ function sessionChip(c, manage, runStart = 0) {
 // Who was on a run and whether it earned them a share (derived server-side).
 function sessionRunCrew(r, guests = new Set()) {
   return r.crew.length ? `<table class="op-share-t rs-crew"><tbody>` + r.crew.map(c =>
-      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 2 min"}</td>` +
+      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 30 s"}</td>` +
       `<td class="num">${sessDur(c.seconds)}</td><td>${c.share ? "1 share" : `<span class="muted">no share</span>`}</td></tr>`).join("") + `</tbody></table>`
     : `<p class="muted">Nobody ${r.current ? "is" : "was"} on.</p>`;
 }
@@ -18683,7 +18691,7 @@ function drawSession(op) {
     `<div class="ev-section-h">${live ? "Earlier runs" : "Runs"}</div>` +
     (earlier.length ? earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")
       : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
-    `<p class="muted rs-note">Anyone on a run for at least 2 minutes (or all of a shorter run) gets one equal share of it.</p>` +
+    `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not. Fix someone's time on the Timeline.</p>` +
     sessionMoneyHtml(op) +
     sessionTimelineHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
@@ -18735,7 +18743,10 @@ function sessionMoneyHtml(op) {
   const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Runs</th>` +
     `<th class="num">Earned</th><th class="num c-opt">Holding</th><th class="num c-opt" title="Expenses they paid that are paid back to them">Paid back</th><th class="num">Still</th></tr></thead><tbody>` +
     m.people.map(x => `<tr class="${x.is_me ? "mine" : ""}"><td>${esc(x.name)}${guestTag(x.guest)}</td><td class="num c-opt">${x.runs}</td>` +
-      `<td class="num">${esc(fmtAuec(x.share))}${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}</td>` +
+      `<td class="num rs-earned" data-rs-payrow="${x.roster_id}">${esc(fmtAuec(x.share))}` +
+      (x.fixed ? ` <span class="rs-fixed" title="${esc(x.fixed_reason || "Typed in by the leader. Everyone else shares the rest.")}">set</span>` : "") +
+      (m.can_set_pay ? `<button type="button" class="rs-tbtn rs-paybtn" data-rs-pay="${x.roster_id}" aria-label="Change what ${esc(x.name)} gets" title="Change what ${esc(x.name)} gets">✎</button>` : "") +
+      `${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}</td>` +
       `<td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td><td class="num c-opt">${paidOut(x)}</td>` +
       `<td class="num ${x.left > 0 ? "send" : x.left < 0 ? "recv" : ""}">${left(x)}</td></tr>`).join("") + `</tbody></table></div>` : "";
   const tx = m.transfers, stored = tx.filter(t => t.stored), planned = tx.filter(t => !t.stored);
@@ -18750,7 +18761,12 @@ function sessionMoneyHtml(op) {
       (m.held_expenses ? `<li>${esc(fmtAuec(m.held_expenses))} of expenses is on runs that haven't sold yet. It comes off when they sell, and whoever paid it gets it back then.</li>` : "") +
       (m.unplaced ? `<li>${esc(fmtAuec(m.unplaced))} is on a run nobody had a share of, so it stays with whoever holds it.</li>` : "") + `</ul>` : "") +
     record + sales +
-    (people ? `<div class="ev-section-h">Who gets what</div>${people}` : "") +
+    (people ? `<div class="ev-section-h">Who gets what</div>` +
+      (m.fixed_ignored ? `<ul class="op-warns"><li>The amounts you typed in don't fit what there is to split any more, so everyone's back on the normal split. Type them again if you still want them.</li></ul>` : "") +
+      (m.can_set_pay ? `<p class="muted rs-note">Tap ✎ to type what someone gets. Everyone else shares the rest. Changing times on the Timeline works too.` +
+        ((m.others || []).length ? ` <select class="ti rs-pay-other" id="rs-pay-other" aria-label="Pay someone who isn't listed"><option value="">Pay someone not listed…</option>` +
+          m.others.map(o => `<option value="${o.roster_id}">${esc(o.name)}</option>`).join("") + `</select>` : "") + `</p>` : "") +
+      people : "") +
     (tx.length || m.sales.length ? `<div class="ev-section-h">Payments</div>${pay}` : "") + `</div>`;
 }
 
@@ -18851,6 +18867,7 @@ function sessionSaleForm(op, kind) {
     (sold.length ? `<details class="rs-s-sold"><summary>Sold runs (${sold.length})</summary>${sold.map(group).join("")}</details>` : "") + `</fieldset>` +
     `<div class="rs-s-split" id="rs-s-splitrow" hidden><label class="rs-s-lab">Split <select id="rs-s-split" class="ti" aria-label="How to split it across runs">` +
       (hasLoot ? `<option value="carried">by what each run carried</option>` : "") +
+      `<option value="length">by run length</option>` +
       `<option value="even">evenly across the runs</option><option value="typed">type each run's part</option></select></label>` +
       `<span class="muted" id="rs-s-preview" aria-live="polite"></span></div>` +
     (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> <span id="rs-s-closes-l"></span></label>` : "") +
@@ -18881,13 +18898,16 @@ function sessionSaleForm(op, kind) {
     const mode = ticks.length < 2 ? "even" : $("rs-s-split").value, w = carried();
     if (sale) $("rs-s-closes-l").textContent = lootTicked().length
       ? "This sells everything ticked" : "This sells everything from these runs";
-    // Each run's part in aUEC, live: the money, not the cargo.
-    const weights = mode === "carried" && w ? w : mode === "even" || (mode === "carried" && !w)
-      ? Object.fromEntries(ticks.map(c => [c.value, 1])) : null;
+    // Each run's part in aUEC, live: the money, not the cargo. Mixed-unit
+    // loot falls back to run length, like the server.
+    const len = rid => { const r = op.runs.find(x => x.id === Number(rid)); return Math.max(1, Math.round((r.ended_at || op.now) - r.started_at)); };
+    const weights = mode === "carried" && w ? w
+      : mode === "length" || mode === "carried" ? Object.fromEntries(ticks.map(c => [c.value, len(c.value)]))
+      : mode === "even" ? Object.fromEntries(ticks.map(c => [c.value, 1])) : null;
     const tot = weights ? Object.values(weights).reduce((a, b) => a + b, 0) : 0;
     $("rs-s-preview").textContent = ticks.length < 2 ? ""
       : mode === "typed" ? "Type each run's part; they must add up to the total."
-      : (mode === "carried" && !w ? "Those lines don't share a unit, so evenly: " : "") +
+      : (mode === "carried" && !w ? "Those lines don't share a unit, so by run length: " : "") +
         (amount > 0 && tot ? ticks.map(c => `#${nOf(c.value)} ≈ ${fmtAuec(Math.round(amount * (weights[c.value] || 0) / tot))}`).join(" · ")
           : "Enter the amount to see each run's part.");
     $("rs-s-hint").textContent = sale ? (ticks.length ? "Then equally among each run's crew." : "")
@@ -18917,7 +18937,7 @@ function sessionSaleForm(op, kind) {
     if (!ids.length) { err(hasLoot ? "Tick the loot that sold (or a run)." : "Tick the runs it covers."); return; }
     const mode = ids.length < 2 ? "even" : $("rs-s-split").value;
     const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: ids,
-      loot: lootTicked().map(i => Number(i.value)), split: mode === "carried" ? "carried" : "even",
+      loot: lootTicked().map(i => Number(i.value)), split: mode === "typed" ? "even" : mode,
       note: $("rs-s-note").value.trim() };
     if (sale) body.closes = $("rs-s-closes").checked;
     else body.category = $("rs-s-cat").value;
@@ -18947,6 +18967,34 @@ async function sessionPost(op, path, body, method = "POST") {
 
 function sessionFail(err) { const m = $("rs-msg"); if (m) m.textContent = err.message || String(err); }
 
+// Type what one person gets (whole session). Everyone else shares the rest.
+function sessionPayEdit(op, rid) {
+  const x = op.money.people.find(p => p.roster_id === rid);
+  const td = document.querySelector(`[data-rs-payrow="${rid}"]`);
+  if (!td) return;
+  td.innerHTML = `<span class="rs-payedit"><input type="number" class="ti rs-pay-in" min="0" step="1" inputmode="numeric" ` +
+    `value="${x ? x.share : 0}" aria-label="aUEC for ${esc(x ? x.name : "")}">` +
+    `<button type="button" class="ev-btn sm primary" data-pe="save">Save</button>` +
+    (x && x.fixed ? `<button type="button" class="ev-btn sm" data-pe="reset" title="Back to the normal split">Back to split</button>` : "") +
+    `<button type="button" class="ev-btn sm" data-pe="cancel">Cancel</button></span>` +
+    `<span class="rs-pay-err" role="alert"></span>`;
+  const inp = td.querySelector("input"), err = td.querySelector(".rs-pay-err");
+  inp.focus(); inp.select();
+  const send = async amount => {
+    try { drawSession(await sessionPost(op, `/pay/${rid}`, { amount }, "PUT")); }
+    catch (e) { err.textContent = e.message; }
+  };
+  const save = () => {
+    const v = inp.value.trim();
+    if (!/^\d+$/.test(v)) { err.textContent = "Type a whole number of aUEC."; return; }
+    send(Number(v));
+  };
+  td.querySelector('[data-pe="save"]').onclick = save;
+  const rb = td.querySelector('[data-pe="reset"]'); if (rb) rb.onclick = () => send(null);
+  td.querySelector('[data-pe="cancel"]').onclick = () => drawSession(op);
+  inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") drawSession(op); };
+}
+
 function bindSession(op) {
   const root = $("ops-root");
   root.querySelectorAll("[data-rs-tap]").forEach(b => b.onclick = async () => {
@@ -18972,6 +19020,19 @@ function bindSession(op) {
     if (!(await confirmDialog(`Run ${cur.n} ends now. Run ${cur.n + 1} starts with the ${n} ${n === 1 ? "person" : "people"} on.`,
         { title: `Run ${cur.n} done?`, confirmLabel: "Run done" }))) return;
     try { drawSession(await sessionPost(op, "/run-done")); } catch (err) { sessionFail(err); }
+  };
+  root.querySelectorAll("[data-rs-pay]").forEach(b => b.onclick = () => sessionPayEdit(op, Number(b.dataset.rsPay)));
+  const other = $("rs-pay-other");
+  if (other) other.onchange = async () => {
+    const rid = Number(other.value), o = op.money.others.find(p => p.roster_id === rid);
+    if (!o) return;
+    const v = await promptDialog(`How much does ${o.name} get for this session? Everyone else shares the rest.`,
+      { title: `Pay ${o.name}`, confirmLabel: "Save", placeholder: "aUEC" });
+    other.value = "";
+    if (v == null) return;
+    const n = Number(String(v).replace(/[^\d]/g, ""));
+    if (!String(v).trim() || !Number.isFinite(n)) return;
+    try { drawSession(await sessionPost(op, `/pay/${rid}`, { amount: n }, "PUT")); } catch (e) { sessionFail(e); }
   };
   root.querySelectorAll("[data-rs-rundel]").forEach(b => b.onclick = async () => {
     const r = op.runs.find(x => x.id === Number(b.dataset.rsRundel));
