@@ -3240,6 +3240,7 @@
   .rs-tl-head .rs-tl-track, .rs-tl-runs .rs-tl-track { background: none; }
   .rs-tl-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--dim); white-space: nowrap; }
   .rs-tl-run { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border); font-size: 11px; color: var(--dim); padding-left: 4px; overflow: hidden; white-space: nowrap; }
+  .rs-tl-now { position: absolute; top: -4px; bottom: -4px; border-left: 1px solid var(--warn); opacity: .6; }
   .rs-tl-line { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--border); }
   .rs-tl-bar { position: absolute; top: 3px; height: 12px; border: 0; padding: 0; border-radius: 2px; background: var(--accent); }
   .rs-tl-bar.open { background: linear-gradient(90deg, var(--accent) 70%, transparent); }
@@ -3253,6 +3254,7 @@
     .rs-tl-grid { min-width: 0; }
     .rs-tl-row { grid-template-columns: 68px 1fr 24px; gap: 6px; }
     .rs-tl-name { font-size: 12px; }
+    .rs-tl-head .rs-tl-tick:nth-child(even) { display: none; }   /* 15-min labels crowd a phone */
   }
   .rs-tl-form p.muted { margin: 4px 0; }
   .rs-toast { flex-wrap: wrap; max-width: calc(100vw - 24px); }
@@ -18823,19 +18825,24 @@ function bindSession(op) {
 // the run boundaries as lines. Tapping a stretch opens a small editor (start /
 // end / delete); "+" on a row adds one someone forgot to tap. Every edit is
 // logged old → new, and shares re-derive (only unmarked payments re-plan).
+const TL_MIN_SPAN_S = 3600;
 function sessionTimelineHtml(op) {
   if (!op.stints || !op.stints.length) return "";
-  const t0 = op.started_at, t1 = op.ended_at || op.now, span = Math.max(60, t1 - t0);
-  const pct = t => `${(Math.min(Math.max(t, t0), t1) - t0) / span * 100}%`;
+  // The axis is at least an hour wide (§4.9.3): spanning only the session's
+  // age spread people added a minute apart across a third of the width.
+  const t0 = op.started_at, t1 = op.ended_at || op.now;
+  const span = Math.max(TL_MIN_SPAN_S, t1 - t0), tEnd = t0 + span;
+  const pct = t => `${(Math.min(Math.max(t, t0), tEnd) - t0) / span * 100}%`;
   const edit = op.can_manage && op.phase !== "closed";
   const lines = op.runs.slice(1).map(r => `<span class="rs-tl-line" style="left:${pct(r.started_at)}"></span>`).join("");
   const first = {};
   op.stints.forEach(x => { first[x.roster_id] = Math.min(first[x.roster_id] ?? Infinity, x.in_at); });
   const people = op.crew.filter(c => first[c.roster_id] != null).sort((a, b) => first[a.roster_id] - first[b.roster_id]);
-  // Hour ticks, at most ~8 of them.
-  const step = Math.max(1, Math.ceil(span / 3600 / 8)) * 3600;
+  // 15-minute ticks under two hours, then hourly ones (at most ~8).
+  const step = span <= 7200 ? 900 : Math.max(1, Math.ceil(span / 3600 / 8)) * 3600;
   const ticks = [];
-  for (let h = Math.ceil(t0 / 3600) * 3600; h <= t1; h += step) ticks.push(h);
+  for (let h = Math.ceil(t0 / step) * step; h <= tEnd; h += step) ticks.push(h);
+  const nowLine = !op.ended_at && t1 < tEnd ? `<span class="rs-tl-now" style="left:${pct(t1)}" title="now"></span>` : "";
   const runs = op.runs.map(r => {
     const w = ((r.ended_at || t1) - r.started_at) / span * 100;
     return `<span class="rs-tl-run" style="left:${pct(r.started_at)};width:${w}%" title="Run ${r.n}">#${r.n}</span>`;
@@ -18848,14 +18855,14 @@ function sessionTimelineHtml(op) {
         ? `<button type="button" class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" data-rs-st="${x.id}" aria-label="${esc(label)}, edit" title="${esc(label)}"></button>`
         : `<span class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" title="${esc(label)}"></span>`;
     }).join("");
-    return `<div class="rs-tl-row"><span class="rs-tl-name">${esc(c.name)}</span><span class="rs-tl-track">${lines}${bars}</span>` +
+    return `<div class="rs-tl-row"><span class="rs-tl-name">${esc(c.name)}</span><span class="rs-tl-track">${lines}${nowLine}${bars}</span>` +
       (edit ? `<button type="button" class="rs-tl-add" data-rs-stadd="${c.roster_id}" aria-label="Add a stretch for ${esc(c.name)}" title="Add a stretch">+</button>` : `<span></span>`) + `</div>`;
   };
   return `<details class="op-sub rs-tl"${op.phase === "live" ? "" : " open"}><summary class="ev-section-h">Timeline</summary>` +
     `<div class="rs-tl-scroll"><div class="rs-tl-grid">` +
     `<div class="rs-tl-row rs-tl-head"><span class="rs-tl-name"></span><span class="rs-tl-track">` +
       ticks.map(h => `<span class="rs-tl-tick" style="left:${pct(h)}">${esc(sessHM(h))}</span>`).join("") + `</span><span></span></div>` +
-    `<div class="rs-tl-row rs-tl-runs"><span class="rs-tl-name muted">runs</span><span class="rs-tl-track">${runs}</span><span></span></div>` +
+    `<div class="rs-tl-row rs-tl-runs"><span class="rs-tl-name muted">runs</span><span class="rs-tl-track">${runs}${nowLine}</span><span></span></div>` +
     people.map(row).join("") + `</div></div>` +
     (edit ? `<p class="muted rs-note">Tap a stretch to fix its times or delete it; + adds one someone forgot to tap.</p>` : "") +
     `<div id="rs-tl-edit"></div></details>`;

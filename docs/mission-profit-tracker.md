@@ -460,7 +460,8 @@ minimum. Three people added a minute apart in a session two or three minutes
 old land about a third of the width apart, which reads as hours.
 
 The axis will be at least one hour wide, growing from the start, with tick
-marks every 10 minutes while it's under two hours. People added a minute
+marks every 15 minutes while it's under two hours (every other label hidden
+on a phone), and a "now" line while the session is live. People added a minute
 apart then sit a couple of pixels apart, as they should. After an hour the
 axis is the session's real length, as today.
 
