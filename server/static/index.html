@@ -3212,6 +3212,21 @@
   .rs-run summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; font-size: 13px; }
   .rs-run-n { font-weight: 700; min-width: 2.2em; }
   .rs-state { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 3px; padding: 1px 6px; }
+  .rs-state.sold { color: var(--good); border-color: var(--good); }
+  .rs-state.part { color: var(--warn); border-color: var(--warn); }
+  .rs-sale { margin: 4px 0 12px; }
+  .rs-sale .op-quick-row .ti[type=number] { flex: 1; min-width: 140px; }
+  .rs-s-lab { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
+  .rs-s-lab select { min-width: 140px; }
+  .rs-s-runs { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px 8px; margin: 10px 0 4px;
+    display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .rs-s-runs legend { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--dim); padding: 0 4px; }
+  .rs-s-run { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  .rs-s-run input[type=checkbox] { accent-color: var(--accent); }
+  .rs-s-part { width: 120px; padding: 4px 8px; }
+  #rs-s-note { width: 100%; margin: 6px 0 2px; }
+  #rs-money .op-ledger + .ev-section-h, #rs-money .op-split-wrap + .ev-section-h,
+  #rs-money .muted + .ev-section-h { margin-top: 18px; }
   .rs-run-body { padding: 6px 0 2px 2.2em; }
   .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
   .rs-note { font-size: 12px; margin-top: 10px; }
@@ -3432,6 +3447,7 @@
   .op-split .num { text-align: right; white-space: nowrap; }
   .op-split td.send { color: var(--warn); }
   .op-split td.recv { color: var(--good); }
+  .op-split tr.mine td:first-child { font-weight: 700; }
   .op-tx li.mine { background: var(--accent-wash); margin: 0 -8px 4px; padding: 6px 8px; border-radius: 6px; }
   .op-tx + .ev-note { margin-top: 8px; }
   .op-t-what { flex: 1; min-width: 220px; }
@@ -18052,6 +18068,35 @@ function opWarnText(w) {
   return w.key;
 }
 
+// One payment row of a payment list (an op's, or a repeat-runs session's —
+// both come from the server's _op_payments). `op.can_manage` only shapes the hint.
+function opTxRow(t, op) {
+  const short = t.disputed_at && !t.received_at && t.owed < t.amount;
+  const st = t.received_at ? `<span class="op-t-st done">✓ received</span>`
+    : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
+        (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
+        (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
+    : t.sent_at ? `<span class="op-t-st">sent, awaiting confirmation</span>`
+    : `<span class="op-t-st muted">to send</span>`;
+  // A dispute is settled by the recipient confirming once they're whole, so
+  // the payer's row would otherwise sit there with nothing to do.
+  const missing = short ? esc(fmtAuec(t.owed)) : "what's missing";
+  const hint = t.disputed_at && !t.received_at && (t.mine_to_send || op.can_manage)
+    ? `<span class="op-t-hint">${t.mine_to_send ? `Send ${short ? "the missing " : ""}${missing} in-game` : `${esc(t.from_name)} sends ${short ? "the missing " : ""}${missing} in-game`}` +
+      `, then ${t.can_receive ? "mark it arrived" : `${esc(t.to_name)} confirms`}.</span>` : "";
+  const key = t.stored ? `data-tid="${t.id}"` : `data-from="${t.from_roster}" data-to="${t.to_roster}" data-amt="${t.amount}"`;
+  // A disputed payment asks the recipient the only two questions left.
+  const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send) ? `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>` : "") +
+    (t.can_receive ? (t.disputed_at
+      ? `<button class="ev-btn sm primary" data-tx="received" ${key}>Rest arrived</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Still short…</button>`
+      : `<button class="ev-btn sm primary" data-tx="received" ${key}>Confirm received</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
+  return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b> → <b>${esc(t.to_name)}</b> ` +
+    (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
+      : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
+    ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
+    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${acts}</span>${hint}</li>`;
+}
+
 function opPayoutPanel(op) {
   const manage = op.can_manage && op.phase !== "closed";
   const names = Object.fromEntries(op.roster.map(r => [r.id, r.name]));
@@ -18101,32 +18146,7 @@ function opPayoutPanel(op) {
   const warns = sp.warnings.length ? `<ul class="op-warns">${sp.warnings.map(w => `<li>${esc(opWarnText(w))}</li>`).join("")}</ul>` : "";
   // Transfers
   const tx = op.transfers;
-  const txRow = t => {
-    const short = t.disputed_at && !t.received_at && t.owed < t.amount;
-    const st = t.received_at ? `<span class="op-t-st done">✓ received</span>`
-      : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
-          (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
-          (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
-      : t.sent_at ? `<span class="op-t-st">sent, awaiting confirmation</span>`
-      : `<span class="op-t-st muted">to send</span>`;
-    // A dispute is settled by the recipient confirming once they're whole, so
-    // the payer's row would otherwise sit there with nothing to do.
-    const missing = short ? esc(fmtAuec(t.owed)) : "what's missing";
-    const hint = t.disputed_at && !t.received_at && (t.mine_to_send || op.can_manage)
-      ? `<span class="op-t-hint">${t.mine_to_send ? `Send ${short ? "the missing " : ""}${missing} in-game` : `${esc(t.from_name)} sends ${short ? "the missing " : ""}${missing} in-game`}` +
-        `, then ${t.can_receive ? "mark it arrived" : `${esc(t.to_name)} confirms`}.</span>` : "";
-    const key = t.stored ? `data-tid="${t.id}"` : `data-from="${t.from_roster}" data-to="${t.to_roster}" data-amt="${t.amount}"`;
-    // A disputed payment asks the recipient the only two questions left.
-    const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send) ? `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>` : "") +
-      (t.can_receive ? (t.disputed_at
-        ? `<button class="ev-btn sm primary" data-tx="received" ${key}>Rest arrived</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Still short…</button>`
-        : `<button class="ev-btn sm primary" data-tx="received" ${key}>Confirm received</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
-    return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b> → <b>${esc(t.to_name)}</b> ` +
-      (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
-        : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
-      ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
-      (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${acts}</span>${hint}</li>`;
-  };
+  const txRow = t => opTxRow(t, op);
   const planned = tx.filter(t => !t.stored), stored = tx.filter(t => t.stored);
   const txHtml = !tx.length
     ? `<p class="stat-empty">${op.ledger.some(e => !e.voided_at) ? "Everyone's even — no payments needed." : "Payments appear once money is logged."}</p>`
@@ -18227,7 +18247,11 @@ function bindOpMoney(op) {
     if (reason == null) return;
     opCall(`/api/ops/${op.id}/ledger/${b.dataset.void}/void`, opJson("POST", { reason: reason.trim() || null }));
   });
-  // transfers
+  bindOpTransfers(root, `/api/ops/${op.id}/transfers/mark`);
+}
+
+// Mark sent / confirm / dispute on a payment list, and the copy buttons.
+function bindOpTransfers(root, markUrl) {
   root.querySelectorAll("[data-tx]").forEach(b => b.onclick = async () => {
     const body = { action: b.dataset.tx };
     if (b.dataset.tid) body.tid = Number(b.dataset.tid);
@@ -18246,7 +18270,7 @@ function bindOpMoney(op) {
       body.arrived = arrived;
       if (note && note.trim()) body.note = note.trim();
     }
-    opCall(`/api/ops/${op.id}/transfers/mark`, opJson("POST", body));
+    opCall(markUrl, opJson("POST", body));
   });
   root.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => {
     try { navigator.clipboard.writeText(b.dataset.copy); opSay(`Copied ${Number(b.dataset.copy).toLocaleString()}.`); } catch {}
@@ -18266,7 +18290,7 @@ async function opReason(op, what) {
 // Results land beside the header's actions; when that's scrolled away (an
 // error from the Payout panel far below), a toast says it where you are.
 function opSay(t) {
-  const m = $("op-msg");
+  const m = $("op-msg") || $("rs-msg");
   if (!m) return;
   const r = m.getBoundingClientRect();
   if (!t || (r.bottom > 0 && r.top < innerHeight)) { m.textContent = t; return; }
@@ -18288,7 +18312,8 @@ async function opCall(url, opts, failMsg) {
     const r = await fetch(url, opts);
     if (!r.ok) throw await r.json().catch(() => ({}));
     const data = await r.json();
-    if (data && data.id && data.roster) drawOp(data);
+    if (data && data.kind === "session") drawSession(data);
+    else if (data && data.id && data.roster) drawOp(data);
     return data;
   } catch (err) { opSay((err && err.detail) || failMsg || "Couldn't save."); return null; }
 }
@@ -18497,9 +18522,11 @@ function sessionRunRow(r, op, manage) {
   const when = `${sessHM(r.started_at)}–${r.ended_at ? sessHM(r.ended_at) : "now"}`;
   const len = sessDur((r.ended_at || op.now) - r.started_at);
   const state = r.current ? `<span class="ev-phase ev-phase-live">Going</span>`
+    : r.state === "sold" ? `<span class="rs-state sold">sold · ${esc(fmtAuec(r.pot))}</span>`
+    : r.state === "part_sold" ? `<span class="rs-state part">part sold · ${esc(fmtAuec(r.pot))} so far</span>`
     : r.no_take ? `<span class="rs-state">no take</span>` : `<span class="rs-state">unsold</span>`;
   const crew = sessionRunCrew(r);
-  const act = manage && !r.current
+  const act = manage && (r.state === "unsold" || r.no_take)
     ? `<button type="button" class="ev-btn" data-rs-notake="${r.id}" data-undo="${r.no_take ? 1 : ""}">${r.no_take ? "Undo No take" : "No take"}</button>` : "";
   const tail = r.current ? `${r.shares} with a share so far` : `${r.shares} with a share`;
   return `<details class="rs-run"><summary><span class="rs-run-n">#${r.n}</span>${state}` +
@@ -18537,7 +18564,8 @@ function drawSession(op) {
     `<div class="ev-section-h">Runs</div>` +
     op.runs.slice().reverse().map(r => sessionRunRow(r, op, op.can_manage)).join("") +
     (!earlier.length ? `<p class="muted rs-note">Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>` : "") +
-    `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it. Sales and payments come next.</p>` +
+    `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it.</p>` +
+    sessionMoneyHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
       (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
     `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
@@ -18546,6 +18574,115 @@ function drawSession(op) {
   sessionTick();
   if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
   bindSession(op);
+}
+
+// MONEY (#51 slice 2): sales and expenses across runs, who gets what, and the
+// session's ONE payment list (the same rows and buttons as an op's payments).
+function sessionMoneyHtml(op) {
+  const m = op.money, T = m.totals;
+  const sellable = op.runs.some(r => !r.current && !r.no_take && r.shares);
+  const record = m.can_record
+    ? `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-sale"${sellable ? "" : " disabled"}>Record a sale</button>` +
+      `<button type="button" class="ev-btn" id="rs-expense"${sellable ? "" : " disabled"}>Record an expense</button>` +
+      (sellable ? "" : `<span class="muted">Sales go on finished runs. Tap <b>Run done</b> first.</span>`) + `</div>` +
+      `<div id="rs-sale-box" hidden></div>` : "";
+  const sales = m.sales.length ? `<ol class="op-ledger">` + m.sales.slice().reverse().map(e =>
+    `<li class="${e.voided_at ? "void" : ""}"><span class="op-l-amt ${e.kind}">${e.kind === "expense" ? "−" : "+"}${esc(fmtAuec(e.amount))}</span>` +
+    `<span>${e.kind === "expense" ? esc(e.category || "expense") + " paid by" : "sale held by"} <b>${esc(e.name)}</b> · ` +
+    `run${e.runs.length > 1 ? "s" : ""} ${e.runs.map(n => (e.uneven ? `#${n} (${esc(fmtAuec(e.parts[n]))})` : `#${n}`)).join(", ")}` +
+    (e.kind === "income" ? (e.closes ? " · sold everything" : " · part of it") : "") +
+    (e.note ? ` — ${esc(e.note)}` : "") + ` <span class="muted">· by ${esc(e.entered_by_name)}</span>` +
+    (e.voided_at ? ` <span class="op-reason">voided${e.void_reason ? ` — “${esc(e.void_reason)}”` : ""}</span>` : "") + `</span>` +
+    (e.can_void ? `<button class="op-x" data-rs-void="${e.id}" title="Void (stays on the record)" aria-label="Void">✕</button>` : "") + `</li>`).join("") + `</ol>`
+    : `<p class="muted">No sales yet. When cargo sells, record it here and pick the runs it came from.</p>`;
+  // Zero left only means "settled" once every payment to/from them is confirmed.
+  const waiting = x => m.transfers.some(t => t.stored && !t.received_at && (t.to_roster === x.roster_id || t.from_roster === x.roster_id));
+  const left = x => x.left > 0 ? `sends ${esc(fmtAuec(x.left))}`
+    : x.left < 0 ? `gets ${esc(fmtAuec(-x.left))}`
+    : waiting(x) ? `<span class="muted" title="Paid, waiting for the recipient to confirm">unconfirmed</span>` : `<span class="muted">settled</span>`;
+  const paidOut = x => !x.paid ? "—" : esc(fmtAuec(x.paid_back)) +
+    (x.paid !== x.paid_back ? ` <span class="muted" title="The rest is on runs that haven't sold yet">of ${esc(fmtAuec(x.paid))}</span>` : "");
+  const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Runs</th>` +
+    `<th class="num">Earned</th><th class="num c-opt">Holding</th><th class="num c-opt" title="Expenses they paid that are paid back to them">Paid back</th><th class="num">Still</th></tr></thead><tbody>` +
+    m.people.map(x => `<tr class="${x.is_me ? "mine" : ""}"><td>${esc(x.name)}</td><td class="num c-opt">${x.runs}</td>` +
+      `<td class="num">${esc(fmtAuec(x.share))}${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}</td>` +
+      `<td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td><td class="num c-opt">${paidOut(x)}</td>` +
+      `<td class="num ${x.left > 0 ? "send" : x.left < 0 ? "recv" : ""}">${left(x)}</td></tr>`).join("") + `</tbody></table></div>` : "";
+  const tx = m.transfers, stored = tx.filter(t => t.stored), planned = tx.filter(t => !t.stored);
+  const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
+    : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
+      `<p class="ev-note">One list for the whole session. Pay anyone at any point: a marked payment stays put and the rest update as sales come in.</p>`;
+  return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Money</div>` +
+    (T.income || T.expenses ? `<div class="op-pot"><span>Sold <b>${esc(fmtAuec(T.income))}</b></span>` +
+      (T.expenses ? `<span>expenses ${esc(fmtAuec(T.expenses))} (paid back first)</span>` : "") +
+      `<span>split so far <b>${esc(fmtAuec(T.pot + (m.held_expenses || 0) - (m.unplaced || 0)))}</b></span></div>` : "") +
+    (m.unplaced || m.held_expenses ? `<ul class="op-warns">` +
+      (m.held_expenses ? `<li>${esc(fmtAuec(m.held_expenses))} of expenses is on runs that haven't sold yet. It comes off when they sell, and whoever paid it gets it back then.</li>` : "") +
+      (m.unplaced ? `<li>${esc(fmtAuec(m.unplaced))} is on a run nobody had a share of, so it stays with whoever holds it.</li>` : "") + `</ul>` : "") +
+    record + sales +
+    (people ? `<div class="ev-section-h">Who gets what</div>${people}` : "") +
+    (tx.length || m.sales.length ? `<div class="ev-section-h">Payments</div>${pay}` : "") + `</div>`;
+}
+
+// The sale / expense form: amount, who holds it, the runs it covers (unsold and
+// part-sold ticked), "sells everything", and an optional uneven split per run.
+function sessionSaleForm(op, kind) {
+  const box = $("rs-sale-box"), m = op.money, sale = kind === "income";
+  const runs = op.runs.filter(r => !r.current && !r.no_take && r.shares).reverse();
+  const me = m.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
+  const who = op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === (me ?? (lead && lead.roster_id)) ? " selected" : ""}>${esc(c.name)}</option>`).join("");
+  const word = { sold: "sold", part_sold: "part sold", unsold: "unsold" };
+  box.innerHTML = `<div class="ev-form-card rs-sale"><div class="ev-section-h">${sale ? "Record a sale" : "Record an expense"}</div>` +
+    `<div class="op-quick-row"><input id="rs-s-amt" class="ti" type="number" min="1" max="100000000000" step="1" placeholder="aUEC" aria-label="Amount">` +
+    `<label class="rs-s-lab">${sale ? "held by" : "paid by"} <select id="rs-s-who" class="ti" aria-label="${sale ? "Who holds the money" : "Who paid"}">${who}</select></label>` +
+    (sale ? "" : `<select id="rs-s-cat" class="ti" aria-label="Expense kind">${m.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select>`) + `</div>` +
+    `<fieldset class="rs-s-runs"><legend>${sale ? "Cargo from runs" : "For runs"}</legend>` +
+    runs.map(r => `<label class="rs-s-run"><input type="checkbox" value="${r.id}"${r.state !== "sold" ? " checked" : ""}> #${r.n} ` +
+      `<span class="muted">${r.shares} with a share · ${word[r.state] || r.state}</span>` +
+      `<input type="number" class="ti rs-s-part" data-run="${r.id}" min="1" step="1" placeholder="aUEC" aria-label="Amount for run ${r.n}" hidden></label>`).join("") + `</fieldset>` +
+    `<label class="op-rules-chk"><input type="checkbox" id="rs-s-uneven"> Split unevenly (one run carried more)</label>` +
+    (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> This sells everything from these runs</label>` : "") +
+    `<input id="rs-s-note" class="ti" maxlength="200" placeholder="Note, e.g. sold at Ruin Station" aria-label="Note">` +
+    `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-s-save">Save</button>` +
+    `<button type="button" class="ev-btn" id="rs-s-cancel">Cancel</button>` +
+    `<span class="muted" id="rs-s-hint"></span></div></div>`;
+  box.hidden = false;
+  const parts = () => [...box.querySelectorAll(".rs-s-part")];
+  const sync = () => {
+    const uneven = $("rs-s-uneven").checked;
+    $("rs-s-hint").textContent = uneven ? "Type each run's part; they must add up to the total."
+      : sale ? "Divided evenly across the runs, then equally among each run's crew."
+      : "Comes off before the split once its runs sell; whoever paid it gets it back.";
+    parts().forEach(i => { i.hidden = !uneven || !box.querySelector(`.rs-s-run input[type=checkbox][value="${i.dataset.run}"]`).checked; });
+  };
+  box.querySelectorAll(".rs-s-run input[type=checkbox]").forEach(c => c.onchange = sync);
+  $("rs-s-uneven").onchange = sync;
+  sync();
+  $("rs-s-cancel").onclick = () => { box.hidden = true; box.innerHTML = ""; };
+  $("rs-s-amt").focus();
+  $("rs-s-save").onclick = async () => {
+    const amount = parseInt($("rs-s-amt").value, 10);
+    if (!(amount > 0)) { opSay("Enter an amount in aUEC."); return; }
+    const picked = [...box.querySelectorAll(".rs-s-run input[type=checkbox]:checked")].map(c => Number(c.value));
+    if (!picked.length) { opSay("Tick the runs it covers."); return; }
+    const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: picked,
+      note: $("rs-s-note").value.trim() };
+    if (sale) body.closes = $("rs-s-closes").checked;
+    else body.category = $("rs-s-cat").value;
+    if ($("rs-s-uneven").checked) {
+      body.parts = {};
+      for (const rid of picked) {
+        const v = parseInt(box.querySelector(`.rs-s-part[data-run="${rid}"]`).value, 10);
+        if (!(v > 0)) { opSay("Give each ticked run its amount."); return; }
+        body.parts[rid] = v;
+      }
+      const sum = Object.values(body.parts).reduce((a, b) => a + b, 0);
+      if (sum !== amount) { opSay(`The runs add up to ${fmtAuec(sum)}, not ${fmtAuec(amount)}.`); return; }
+    }
+    $("rs-s-save").disabled = true;
+    try { drawSession(await sessionPost(op, "/sales", body)); }
+    catch (err) { $("rs-s-save").disabled = false; opSay(err.message); }
+  };
 }
 
 async function sessionPost(op, path, body, method = "POST") {
@@ -18583,6 +18720,16 @@ function bindSession(op) {
     try { drawSession(await sessionPost(op, `/runs/${b.dataset.rsNotake}/no-take`, { undo: !!b.dataset.undo })); }
     catch (err) { sessionFail(err); }
   });
+  if ($("rs-sale")) $("rs-sale").onclick = () => sessionSaleForm(op, "income");
+  if ($("rs-expense")) $("rs-expense").onclick = () => sessionSaleForm(op, "expense");
+  root.querySelectorAll("[data-rs-void]").forEach(b => b.onclick = async () => {
+    const reason = await promptDialog("It stays on the record, struck through, and its runs go back to unsold. Re-enter it if it was a typo. A reason is optional.",
+      { title: "Void this entry?", confirmLabel: "Void", placeholder: "Reason" });
+    if (reason == null) return;
+    try { drawSession(await sessionPost(op, `/sales/${b.dataset.rsVoid}/void`, { reason: reason.trim() || null })); }
+    catch (err) { sessionFail(err); }
+  });
+  bindOpTransfers(root, `/api/ops/${op.id}/session/transfers/mark`);
   if ($("rs-end")) $("rs-end").onclick = async () => {
     const still = op.crew.filter(c => c.on).map(c => c.name);
     const msg = still.length

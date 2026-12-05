@@ -8741,6 +8741,83 @@ class RepeatRunTests(unittest.TestCase):
                          ["a", "c", "e", "b", "d"])
 
 
+class SessionSplitTests(unittest.TestCase):
+    """docs/mission-profit-tracker.md §4.3/§4.5 (#51 slice 2): sales across
+    runs, equal shares per run, expenses first, one rounding per person."""
+
+    def _sum0(self, s):
+        self.assertEqual(sum(r["balance"] for r in s["rows"].values()), 0)
+
+    def test_sale_divided_evenly_across_runs_then_per_crew(self):
+        crews = {1: ["L", "a", "b"], 2: ["L", "a"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 900, "holder": "L", "covers": {1: 1, 2: 1}}])
+        r = s["rows"]
+        self.assertEqual((r["L"]["share"], r["a"]["share"], r["b"]["share"]), (375, 375, 150))
+        # The leader holds it all: they keep their own share, send the rest.
+        self.assertEqual(r["L"]["balance"], 900 - 375)
+        self.assertEqual(r["b"]["balance"], -150)
+        self.assertEqual(s["runs"][1]["pot"], 450)
+        self.assertEqual((r["L"]["runs"], r["b"]["runs"]), (2, 1))
+        self._sum0(s)
+
+    def test_rounds_once_per_person_not_per_step(self):
+        crews = {1: ["a", "b", "c"], 2: ["a", "b", "c"], 3: ["a", "b", "c"], 4: ["a", "b", "c"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 1000, "holder": "a",
+             "covers": {1: 1, 2: 1, 3: 1, 4: 1}}])
+        shares = sorted(r["share"] for r in s["rows"].values())
+        self.assertEqual(shares, [333, 333, 334])
+        self._sum0(s)
+
+    def test_expenses_come_off_first_and_are_paid_back(self):
+        crews = {1: ["L", "a"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 1000, "holder": "L", "covers": {1: 1}},
+            {"id": 2, "kind": "expense", "amount": 200, "holder": "a", "covers": {1: 1}}])
+        r = s["rows"]
+        self.assertEqual((r["L"]["share"], r["a"]["share"]), (400, 400))
+        self.assertEqual(r["a"]["owed"], 600)            # share + the fuel they paid
+        self.assertEqual(r["a"]["balance"], -600)
+        self.assertEqual(s["totals"]["pot"], 800)
+        self._sum0(s)
+
+    def test_expense_on_an_unsold_run_is_held_until_it_sells(self):
+        crews = {1: ["L", "a"], 2: ["L", "a", "b"]}
+        fuel = {"id": 2, "kind": "expense", "amount": 600, "holder": "a", "covers": {1: 1, 2: 1}}
+        sale1 = {"id": 1, "kind": "income", "amount": 1000, "holder": "L", "covers": {1: 1}}
+        s = nav_core.session_split(crews, [sale1, fuel])
+        # Run 1 sold: its 300 of fuel comes off and is paid back to a. Run 2
+        # hasn't sold: b is charged nothing, and a waits for the other 300.
+        self.assertEqual(s["held_expenses"], 300)
+        self.assertNotIn("b", s["rows"])                      # nothing in play for b yet
+        self.assertEqual((s["rows"]["L"]["share"], s["rows"]["a"]["share"]), (350, 350))
+        self.assertEqual(s["rows"]["a"]["owed"], 650)
+        self._sum0(s)
+        sale2 = {"id": 3, "kind": "income", "amount": 900, "holder": "L", "covers": {2: 1}}
+        s = nav_core.session_split(crews, [sale1, fuel, sale2])
+        self.assertEqual(s["held_expenses"], 0)
+        self.assertEqual(s["rows"]["b"]["share"], 200)        # (900 − 300) ÷ 3
+        self.assertEqual(s["rows"]["a"]["owed"], 350 + 200 + 600)
+        self._sum0(s)
+
+    def test_uneven_split_by_typed_amounts(self):
+        crews = {1: ["a"], 2: ["b"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 1000, "holder": "a", "covers": {1: 700, 2: 300}}])
+        self.assertEqual((s["rows"]["a"]["share"], s["rows"]["b"]["share"]), (700, 300))
+        self._sum0(s)
+
+    def test_money_on_a_run_with_no_crew_stays_with_the_holder(self):
+        crews = {1: ["a", "b"], 2: []}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 600, "holder": "a", "covers": {1: 1, 2: 1}}])
+        self.assertEqual(s["unplaced"], 300)
+        self.assertEqual((s["rows"]["a"]["share"], s["rows"]["a"]["kept"]), (150, 300))
+        self.assertEqual(s["rows"]["b"]["balance"], -150)
+        self._sum0(s)
+
+
 class OpMoneyTests(unittest.TestCase):
     """docs/event-operations.md §4/§6: rules, the split, and transfers."""
 
