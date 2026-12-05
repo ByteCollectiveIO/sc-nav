@@ -123,8 +123,10 @@ Three ideas carry the whole design:
 A session is an ordinary set of operation rows underneath (one per run, plus
 the session row), so the split, payments, log and Mission record are the Ops
 engine unchanged. Contracts, loot, the rules panel and deputies are hidden on
-this screen and stay reachable under "More". Entry point: **Start a session**
-on the Ops tile (own tile name: §9 Q10). The session name is free text
+this screen and stay reachable under "More". Entry point: **Quick Run**
+inside the Ops app, beside the existing Quick op (settled 2026-12-05: it
+lives in Ops, not as its own tile; "Quick op" was already taken by the
+one-off unplanned op, hence "Run"). The session name is free text
 ("Pyro cargo raid", "Bunker sweep") and nothing on the screen names an
 activity, so it serves any repeated mission.
 
@@ -460,7 +462,7 @@ blank answer means they didn't cover it, and the default is what gets built.
 | Q7 | What counts as proof for you: recipient confirmation, a screenshot, a Discord receipt? | §4.7 scope | All three, nudge off | Not answered (asked again in R5) |
 | Q8 | Is it only org members, or do non-org mates join too? | Guests can't confirm, so proof for them is weaker | Guests allowed, labeled | **Org members only** for now. → no guests in run mode |
 | Q9 | Should amounts be light and per-run only, not tied to any inventory? | Confirms §4.8 | Yes, per run only | **Yes**, light and ephemeral |
-| Q10 | Do you want it to show as its own tile, or is a "Runs" tab inside Ops fine? | Naming and entry point only, no engine change | "Runs" tab in Ops | Not answered (R7) |
+| Q10 | Do you want it to show as its own tile, or is a "Runs" tab inside Ops fine? | Naming and entry point only, no engine change | "Runs" tab in Ops | **Settled by us 2026-12-05:** inside Ops as **Quick Run** (no own tile) |
 | Q11 | Have you used Ops (`#/ops`) already? What felt wrong about it? | Tells us exactly what to strip from run mode | — | Not answered (R7) |
 | Q12 | Should members be able to check themselves in and out from their own screen, or only the leader? | §4.2 self check-in | On for members; leader can correct | Not answered (R6) |
 | Q13 | Does a run have a clear end (mission turned in, ore sold), or is it one long grind with periodic sales? | Whether "Run done" is a natural tap | Leader taps Run done | Partly: profit is handled after the run, cargo sold later. → Run done stays; sales are separate (§4.3) |
@@ -479,4 +481,4 @@ Written for the run leader, plain words:
 | R4 | If someone leaves before their runs are sold, do you pay them an estimate right then, or pay them later once it sells? | §4.5 cash-out (slice 5) | Pay later |
 | R5 | What would you accept as proof someone was paid: they tap "received" in the app, a screenshot of the transfer, a post in Discord? Any or all? | §4.7 | All three |
 | R6 | Should members be able to check themselves on and off a run, or only the leader? | §4.2 self check-in | Members can, leader can fix |
-| R7 | Have you tried Ops (`#/ops`)? Would you rather this be its own tile, or a tab inside Ops? | Entry point and naming | "Runs" tab in Ops |
+| R7 | Have you tried Ops (`#/ops`)? What felt heavy about it? | What to strip from the Quick Run screen (entry point already settled: **Quick Run** inside Ops) | — |
