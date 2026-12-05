@@ -72,9 +72,10 @@ and click `Start`. You're on, and run 1 is going.
   or deleted (✕) until they're sold. Crew see the log but can't change it.
 - **Run done** ends the run and starts the next one with whoever is on.
 - **Earlier runs** lists every run with who was on and its loot. An earlier
-  run has its own **Log loot on #N**. Anyone on a run for at least
-  2 minutes gets one equal share of it (on a run shorter than that, being
-  on for all of it counts); "joined late" and "left early" are labels only.
+  run has its own **Log loot on #N**. Everyone on a run gets one equal
+  share of it, late or not; only someone still checked on for a few seconds
+  after **Run done** (under 30 s) doesn't. Fix anyone's time on the
+  **Timeline**. "Joined late" and "left early" are labels only.
   A run that earned nothing (a wipe) gets **No take**. A run that shouldn't
   be one (a mis-tapped Run done) can be deleted with **Delete run…**: its
   time goes to the run before it (run #1's to #2), shares are worked out
@@ -84,8 +85,9 @@ and click `Start`. You're on, and run 1 is going.
   what sold. With loot logged, tick the lines that sold (each ticks its
   run); runs with no loot are ticked as a whole. **Split** is by what each
   run carried when the ticked lines share a unit (36 SCU from #2 and 14 SCU
-  from #4 split 36:14), otherwise evenly; you can also type each run's
-  part. Split only appears once two runs are ticked, and shows each run's
+  from #4 split 36:14), otherwise by run length (a 10-minute run gets a
+  quarter of what a 40-minute one does); evenly or typed per run are one
+  choice away. Split only appears once two runs are ticked, and shows each run's
   aUEC as you type the amount. Fully sold runs are folded under
   **Sold runs**. Leave **This sells everything ticked** on to mark those lines sold,
   or untick it for a part sale. A run is sold once all its loot is. Voiding

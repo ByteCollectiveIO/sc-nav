@@ -13688,7 +13688,7 @@ class SessionSaleIn(BaseModel):
     # how to divide it across runs when no typed parts: by what each run
     # carried (same unit only) or evenly.
     loot: list[int] = Field(default_factory=list, max_length=500)
-    split: str = Field(default="even", pattern="^(even|carried)$")
+    split: str = Field(default="even", pattern="^(even|carried|length)$")
 
 
 def _session_sold_loot(ledger: list[dict]) -> set:
@@ -13846,6 +13846,11 @@ async def session_add_sale(op_id: int, body: SessionSaleIn,
         carried = nav_core.loot_carried_weights(lines) if body.split == "carried" else None
         if carried is not None and set(carried) == set(ids):
             covers = {rid: carried[rid] for rid in ids}
+        elif body.split in ("length", "carried"):
+            # By each run's length (mixed-unit loot falls back here too): a
+            # 1-minute run doesn't get as much as a 40-minute one.
+            covers = {rid: max(1, int(round((derived[rid]["ended_at"] or time.time())
+                                            - derived[rid]["started_at"]))) for rid in ids}
         else:
             covers = {rid: 1 for rid in ids}
     cat = None

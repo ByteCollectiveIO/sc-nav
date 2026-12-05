@@ -18613,7 +18613,7 @@ function sessionChip(c, manage, runStart = 0) {
 // Who was on a run and whether it earned them a share (derived server-side).
 function sessionRunCrew(r, guests = new Set()) {
   return r.crew.length ? `<table class="op-share-t rs-crew"><tbody>` + r.crew.map(c =>
-      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 2 min"}</td>` +
+      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 30 s"}</td>` +
       `<td class="num">${sessDur(c.seconds)}</td><td>${c.share ? "1 share" : `<span class="muted">no share</span>`}</td></tr>`).join("") + `</tbody></table>`
     : `<p class="muted">Nobody ${r.current ? "is" : "was"} on.</p>`;
 }
@@ -18683,7 +18683,7 @@ function drawSession(op) {
     `<div class="ev-section-h">${live ? "Earlier runs" : "Runs"}</div>` +
     (earlier.length ? earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")
       : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
-    `<p class="muted rs-note">Anyone on a run for at least 2 minutes (or all of a shorter run) gets one equal share of it.</p>` +
+    `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not. Fix someone's time on the Timeline.</p>` +
     sessionMoneyHtml(op) +
     sessionTimelineHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
@@ -18851,6 +18851,7 @@ function sessionSaleForm(op, kind) {
     (sold.length ? `<details class="rs-s-sold"><summary>Sold runs (${sold.length})</summary>${sold.map(group).join("")}</details>` : "") + `</fieldset>` +
     `<div class="rs-s-split" id="rs-s-splitrow" hidden><label class="rs-s-lab">Split <select id="rs-s-split" class="ti" aria-label="How to split it across runs">` +
       (hasLoot ? `<option value="carried">by what each run carried</option>` : "") +
+      `<option value="length">by run length</option>` +
       `<option value="even">evenly across the runs</option><option value="typed">type each run's part</option></select></label>` +
       `<span class="muted" id="rs-s-preview" aria-live="polite"></span></div>` +
     (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> <span id="rs-s-closes-l"></span></label>` : "") +
@@ -18881,13 +18882,16 @@ function sessionSaleForm(op, kind) {
     const mode = ticks.length < 2 ? "even" : $("rs-s-split").value, w = carried();
     if (sale) $("rs-s-closes-l").textContent = lootTicked().length
       ? "This sells everything ticked" : "This sells everything from these runs";
-    // Each run's part in aUEC, live: the money, not the cargo.
-    const weights = mode === "carried" && w ? w : mode === "even" || (mode === "carried" && !w)
-      ? Object.fromEntries(ticks.map(c => [c.value, 1])) : null;
+    // Each run's part in aUEC, live: the money, not the cargo. Mixed-unit
+    // loot falls back to run length, like the server.
+    const len = rid => { const r = op.runs.find(x => x.id === Number(rid)); return Math.max(1, Math.round((r.ended_at || op.now) - r.started_at)); };
+    const weights = mode === "carried" && w ? w
+      : mode === "length" || mode === "carried" ? Object.fromEntries(ticks.map(c => [c.value, len(c.value)]))
+      : mode === "even" ? Object.fromEntries(ticks.map(c => [c.value, 1])) : null;
     const tot = weights ? Object.values(weights).reduce((a, b) => a + b, 0) : 0;
     $("rs-s-preview").textContent = ticks.length < 2 ? ""
       : mode === "typed" ? "Type each run's part; they must add up to the total."
-      : (mode === "carried" && !w ? "Those lines don't share a unit, so evenly: " : "") +
+      : (mode === "carried" && !w ? "Those lines don't share a unit, so by run length: " : "") +
         (amount > 0 && tot ? ticks.map(c => `#${nOf(c.value)} ≈ ${fmtAuec(Math.round(amount * (weights[c.value] || 0) / tot))}`).join(" · ")
           : "Enter the amount to see each run's part.");
     $("rs-s-hint").textContent = sale ? (ticks.length ? "Then equally among each run's crew." : "")
@@ -18917,7 +18921,7 @@ function sessionSaleForm(op, kind) {
     if (!ids.length) { err(hasLoot ? "Tick the loot that sold (or a run)." : "Tick the runs it covers."); return; }
     const mode = ids.length < 2 ? "even" : $("rs-s-split").value;
     const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: ids,
-      loot: lootTicked().map(i => Number(i.value)), split: mode === "carried" ? "carried" : "even",
+      loot: lootTicked().map(i => Number(i.value)), split: mode === "typed" ? "even" : mode,
       note: $("rs-s-note").value.trim() };
     if (sale) body.closes = $("rs-s-closes").checked;
     else body.category = $("rs-s-cat").value;

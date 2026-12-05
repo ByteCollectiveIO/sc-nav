@@ -6913,7 +6913,10 @@ def plan_op_transfers(balances: dict, order: list | None = None) -> list[dict]:
 # done" taps, and who earned a share of a run is DERIVED from the stints that
 # overlap it — never a roster someone builds. Times are epoch seconds.
 
-RUN_MIN_S = 120      # on a run at least this long = one equal share of it (§4.4)
+RUN_MIN_S = 120      # late / left-early LABEL threshold; also "a run this short is a mis-tap" at End session
+RUN_SHARE_S = 30     # on a run at least this long = one equal share of it (user's call 2026-12-05:
+                     # anyone present is paid; this only ignores the seconds someone is still
+                     # checked on after Run done, or tapped on just before it)
 RUN_BOUNCE_S = 120   # back ON within this of going OFF joins the two stints (§4.2)
 RUN_SKEW_S = 60      # a tap stamped this far ahead of the server clock is allowed (clamped)
 
@@ -7017,16 +7020,17 @@ def check_stint(stints: list[dict], stint_id, in_at: float, out_at: float | None
 
 
 def run_crew(stints: list[dict], run_start: float, run_end: float,
-             min_s: float = RUN_MIN_S) -> list[dict]:
+             min_s: float = RUN_MIN_S, share_s: float = RUN_SHARE_S) -> list[dict]:
     """Who was on a run, from the session's stints ({person_id, in_at,
     out_at}; out_at None = still on, counted up to `run_end`).
 
     One row per person with any time on the run, in order of first arrival:
-    {person_id, seconds, share, attendance}. `share` is 1 for anyone on at
-    least `min_s` of it (the org's equal split, §4.4), else 0. A run SHORTER
-    than `min_s` lowers the floor to the run's length, so whoever was on for
-    all of a quick run still gets a share (otherwise nobody could, and its
-    sale had nobody to pay). `attendance`
+    {person_id, seconds, share, attendance}. `share` is 1 for anyone present
+    on it (the org's equal split, §4.4): on at least `share_s`, which only
+    drops an edge overlap (still checked on a few seconds after Run done).
+    Checking in late doesn't cost a share; the leader adjusts stretches on
+    the timeline. A run SHORTER than `share_s` pays whoever was on for all
+    of it. `attendance`
     is a LABEL for the record — present / late (first on more than min_s
     after the start) / left_early (last off more than min_s before the
     end) — and never changes the share. A person under the floor gets None."""
@@ -7043,7 +7047,7 @@ def run_crew(stints: list[dict], run_start: float, run_end: float,
         p["last"] = max(p["last"], b)
     out = []
     length = max(0.0, run_end - run_start)
-    floor = min_s if length >= min_s else max(1.0, length - 1)   # 1 s slack: taps round
+    floor = share_s if length >= share_s else max(1.0, length - 1)   # 1 s slack: taps round
     for p in sorted(per.values(), key=lambda p: (p["first"], str(p["person_id"]))):
         share = 1 if p["seconds"] >= floor else 0
         if not share:

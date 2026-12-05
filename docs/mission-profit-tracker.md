@@ -694,6 +694,20 @@ Slice 4 (proof + receipts):
   undisputed, pings its recipient once (`nudged_at` claim; `_mentions`
   honors the ping opt-out). Sessions only; Ops payments aren't nudged.
 
+Shares and splits after the first real test (2026-12-05, user's call):
+
+- Anyone present on a run gets a share. The floor is `RUN_SHARE_S` = 30 s
+  (or all of a shorter run), which only ignores an edge overlap: someone
+  still checked on a few seconds after Run done while the leader taps them
+  off. Checking in late no longer costs a share; the leader fixes time on
+  the timeline. `RUN_MIN_S` (2 min) is now only the late / left-early label
+  threshold and the End session "mis-tap run" length. This replaces the
+  2-minute share floor in §4.4.
+- A sale or expense splits across its runs by run length by default (split
+  `length`; covers = each run's seconds). Mixed-unit loot falls back to
+  length too. Even and typed are still offered; the API default stays even.
+  Found on dev: session 9's 82-second test run took half of a 10,000 sale.
+
 Follow-ups after trying the revision (2026-12-05):
 
 - A run shorter than 2 minutes lowers the share floor to its own length, so
