@@ -2065,6 +2065,46 @@ class RunStatsTests(unittest.TestCase):
         # 540000 aUEC over 1.5 h
         self.assertEqual(s["auec_per_hour"], 360000.0)
 
+    def test_stats_use_clocked_time_where_a_run_was_timed(self):
+        runs = [
+            # timed: estimate 30 min, really took 60
+            {"total_reward": 100000, "total_time_s": 1800, "actual_time_s": 3600, "packages": {}},
+            # untimed: the estimate stands
+            {"total_reward": 50000, "total_time_s": 1800, "packages": {}},
+        ]
+        s = nav_core.derive_run_stats(runs)
+        self.assertEqual(s["total_time_s"], 5400.0)
+        self.assertEqual(s["auec_per_hour"], 100000.0)
+        self.assertEqual((s["timed_runs"], s["time_ratio"]), (1, 2.0))
+        self.assertEqual(nav_core._run_rate(runs[0]), 100000.0)   # record pings too
+
+    def test_a_clock_started_late_does_not_count(self):
+        self.assertFalse(nav_core.run_clock_counts(5, 1260))       # seconds, vs 21 min planned
+        self.assertFalse(nav_core.run_clock_counts(300, 1260 * 2))  # under a quarter of the plan
+        self.assertFalse(nav_core.run_clock_counts(100, None))     # under the 2 min floor
+        self.assertTrue(nav_core.run_clock_counts(1260 * 2, 1260))
+        self.assertTrue(nav_core.run_clock_counts(900, 1260))      # faster than planned is fine
+
+    def test_time_ratio_is_the_median(self):
+        runs = [{"total_time_s": 100, "actual_time_s": a} for a in (150, 200, 900)]
+        self.assertEqual(nav_core.run_time_ratio(runs), (2.0, 3))
+        self.assertEqual(nav_core.run_time_ratio([{"total_time_s": 100}]), (None, 0))
+
+    def test_run_clock_segments(self):
+        t0 = "2026-12-05T10:00:00+00:00"
+        c = nav_core.run_clock_apply(None, "start", t0)
+        self.assertTrue(nav_core.run_clock_running(c))
+        now = datetime.fromisoformat("2026-12-05T10:10:00+00:00").timestamp()
+        self.assertEqual(nav_core.run_clock_elapsed_s(c, now), 600)
+        c = nav_core.run_clock_apply(c, "pause", "2026-12-05T10:05:00+00:00")
+        self.assertEqual(nav_core.run_clock_apply(c, "pause", "2026-12-05T10:06:00+00:00"), c)  # no-op
+        c = nav_core.run_clock_apply(c, "start", "2026-12-05T10:20:00+00:00")
+        later = datetime.fromisoformat("2026-12-05T10:30:00+00:00").timestamp()
+        self.assertEqual(nav_core.run_clock_elapsed_s(c, later), 300 + 600)   # the pause is not counted
+        self.assertEqual(nav_core.run_clock_elapsed_s({"segments": [["junk", None], [1]]}, later), 0)
+        with self.assertRaises(ValueError):
+            nav_core.run_clock_apply(c, "rewind", t0)
+
     def test_stats_auec_per_hour_null_without_time(self):
         s = nav_core.derive_run_stats([{"total_reward": 1000, "packages": {}}])
         self.assertIsNone(s["auec_per_hour"])

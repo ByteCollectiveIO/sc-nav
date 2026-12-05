@@ -54,6 +54,35 @@ the as-built layer between them and the code.
 
 ## Cargo planner
 
+- **Unknown locations never plan (2026-12-05, user report: "ruin" for Ruin
+  Station; user call: auto-pick + block):** a from/to/pickup/start field only
+  counts once it holds a POI id. `planRoute` used to SKIP any row without both
+  ids (one muted "1 incomplete row skipped" line), which deleted that cargo and
+  every stop that only existed for it, and a typed-but-unpicked start was
+  ignored, so the solver chose its own. Now the planner fields use
+  `attachPoiPicker(..., { strict: true })`: on blur, text that names exactly one
+  location (exact name, else the only search hit) is picked for you; anything
+  else gets `aria-invalid` (red, kept red under focus). `planRoute` awaits
+  `settlePoiPickers()` (a click on Plan right after typing still resolves) and
+  then REFUSES while any row with content is incomplete, naming each row; fully
+  blank rows are still ignored. Same guard on the trade start
+  (`buildTradePlanBody`) and Prospector start (`haloStartInto`). Free-text
+  pickers (inventory location, rally point, goal locations) are not strict.
+  Same PR: the cargo planner's status/errors went to Prospector's hidden
+  `#halo-plan-msg` (since #184); now `routePlanSay` → `#route-plan-msg`.
+- **Run clock (2026-12-05; user calls: capture now, calibrate later, real time
+  replaces the estimate in stats, no stopgap constant):** design + calibration
+  plan in docs/cargo-hauling-planner.md "Run clock". Pure helpers in nav_core
+  (`run_clock_apply|elapsed_s|view|counts`, `run_time_s`, `run_time_ratio`);
+  `RunPatchIn.clock`; `patch_run` stamps `done_at`, closes the clock on
+  completion and stores `actual_time_s` only if `run_clock_counts`;
+  `Session._stamp_run_arrival` (from `adopt_state`) stamps `arrived_at` once per
+  stop. Client: `runClockHtml`/`syncRunClock` tick from the server's
+  `elapsed_s` + `performance.now()` (never the client's wall clock);
+  `runSig` carries clock running/started so a tap re-renders.
+  `derive_run_stats`, `_run_rate` (record pings) and the history row all read
+  `run_time_s`, so a timed run's real time is what TIME / PER HOUR / the
+  leaderboard count.
 - **Split into trips (2026-10-17, unreleased; user call: the player chooses):**
   `RoutePlanIn.split_trips` (planner checkbox, remembered per viewer in
   localStorage `routeSplitTrips`, default off) swaps `plan_route` for

@@ -2310,6 +2310,10 @@
   .poi-pick { position: relative; flex: 1; min-width: 150px; display: flex; }
   .poi-pick .ti { width: 100%; }
   .poi-pick.picked .ti { border-color: var(--good); }
+  /* Strict planner field holding text that names no known location. Beats
+     input.ti:focus too — the refusal focuses the field it's about. */
+  .poi-pick input.ti[aria-invalid="true"], .poi-pick input.ti[aria-invalid="true"]:focus {
+    border-color: var(--bad); outline: 1px solid var(--bad); }
   .poi-drop { position: absolute; top: 100%; left: 0; right: 0; z-index: 20;
     background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
     margin-top: 2px; max-height: 240px; overflow-y: auto; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
@@ -2378,6 +2382,11 @@
   #run-abandon:hover { border-color: var(--bad); }
   .run-onboard { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font-size: 13px; }
   .run-onboard b { color: var(--accent); }
+  /* Run clock: real run time vs the planner's estimate (feeds stats + calibration). */
+  .run-clock { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 4px; font-size: 13px; }
+  .run-clock .t { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+  .run-clock.running .t { color: var(--accent); }
+  .run-clock .hint { font-size: 12px; }
   .run-bar { flex: 1; height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden;
     border: 1px solid var(--border); }
   .run-bar-fill { height: 100%; background: var(--accent); transition: width .25s; }
@@ -11482,6 +11491,10 @@ let routeStartHere = false;     // start from the live show_location position?
 let routeStartArmed = false;    // armed, waiting on the next /showlocation fix
 let runComplete = false;        // showing the terminal "route complete" card
 let lastRunSig = null;          // signature of the last-rendered run (skip no-op redraws)
+// Run clock base: the server's elapsed + when we heard it, so the readout ticks
+// locally without trusting the client's wall clock against the server's.
+let runClockBase = null;        // { elapsed, at (performance.now ms), running }
+let runClockTicker = null;
 let routeHistory = null;        // {runs, stats, session_stats, session_start, picks}
 let rewardByLabel = {};         // contract label -> aUEC payout ("" = ungrouped bucket)
 let routeStatsScope = "session"; // which stats the boxes show: session | recent
@@ -11584,6 +11597,10 @@ function renderRouteHistory() {
       `<div class="stat-card"><div class="n route-warn">${n}</div><div class="k">${k}</div></div>`).join("")
       + `</div>`;
     h += `<div class="route-scope-note">`;
+    // What timed runs say about the planner (the calibration's seed, shown as it grows).
+    if (s.timed_runs && s.time_ratio)
+      h += `<span class="muted">⏱ ${s.timed_runs} timed run${s.timed_runs === 1 ? "" : "s"} took `
+        + `<b>${esc(String(s.time_ratio))}×</b> the planner's estimate (median). Their real time is what TIME and PER HOUR count.</span> `;
     if (scope === "session") {
       h += routeHistory.session_start
         ? `<span class="muted">Session since ${esc(new Date(routeHistory.session_start).toLocaleString())}.</span>`
@@ -11611,6 +11628,8 @@ function renderRouteHistory() {
           : "";
         const meta = [`<b>${r.num_packages}</b> pkg`, `<b>${r.total_scu}</b> SCU`,
                       `<b>${r.num_stops}</b> stops`];
+        if (r.actual_time_s)
+          meta.push(`⏱ <b>${esc(fmtDur(r.actual_time_s))}</b>` + (r.est_time_s ? ` (est ${esc(fmtDur(r.est_time_s))})` : ""));
         if (when) meta.push(esc(when));
         return `<div class="route-recent"><div class="rr-main">`
           + `<div class="rr-title"><span class="rr-ship">${esc(r.ship || "Unknown ship")}</span>${pay}</div>`
@@ -11801,15 +11820,15 @@ async function planSell(usable) {
     items.push({ holding_id: Number(row.dataset.holdingId), from_id: from, ...(scu > 0 ? { scu } : {}) });
   }
   if (!items.length) { msg.textContent = "nothing to sell — add holdings from your inventory"; return; }
-  haloPlanSay("finding the best buyers…", "status");
+  routePlanSay("finding the best buyers…", "status");
   let res;
   try {
     const r = await fetch("/api/route/plan_sell", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items, usable_scu: usable, sort: routeSell.sort,
         single_terminal: routeSell.single, ...routeCommonPayload() }) });
-    if (!r.ok) { const d = await r.json().catch(() => ({})); haloPlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
+    if (!r.ok) { const d = await r.json().catch(() => ({})); routePlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
     res = await r.json();
-  } catch { haloPlanSay("⚠ network error", "error"); return; }
+  } catch { routePlanSay("⚠ network error", "error"); return; }
   msg.textContent = "";
   routeSell.last = res;
   if (res.summary.feasible) {
@@ -11901,7 +11920,7 @@ function wireRoutePlanner() {
   };
   // Start-from controls: a POI picker and a "use my live position" toggle (the
   // two are mutually exclusive — choosing a POI cancels an armed/live start).
-  attachPoiPicker($("route-start-poi").parentElement, cancelStartHere);
+  attachPoiPicker($("route-start-poi").parentElement, cancelStartHere, { strict: true });
   $("route-here").onclick = toggleStartHere;
 }
 
@@ -11929,7 +11948,7 @@ function toggleStartHere() {
   }
   routeStartArmed = true;
   const inp = $("route-start-poi");
-  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked");
+  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false);
   updateStartUI();
 }
 function resolveStartArm() {     // called from render() when a live fix arrives
@@ -12033,8 +12052,8 @@ function addPkgRow(pre) {
   $("route-pkgs").appendChild(row);
   // from/to picks (and commodity/SCU edits) can create or empty the ungrouped
   // payout bucket, so they refresh the reward rows too.
-  attachPoiPicker(row.querySelector(".pkg-from"), refreshRewardRows);
-  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows);
+  attachPoiPicker(row.querySelector(".pkg-from"), refreshRewardRows, { strict: true });
+  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows, { strict: true });
   row.querySelector(".pkg-commodity").addEventListener("input", refreshRewardRows);
   row.querySelector(".pkg-scu").addEventListener("input", refreshRewardRows);
   const cinput = row.querySelector(".pkg-contract");
@@ -12072,7 +12091,7 @@ function addGroupRow(pre) {
     + `<div class="grp-picks"></div>`
     + `<button class="grp-add-pick">+ pickup location</button>`;
   $("route-pkgs").appendChild(row);
-  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows);
+  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows, { strict: true });
   row.querySelector(".pkg-commodity").addEventListener("input", refreshRewardRows);
   row.querySelector(".pkg-scu").addEventListener("input", refreshRewardRows);
   const cinput = row.querySelector(".pkg-contract");
@@ -12101,7 +12120,7 @@ function addPickupRow(picks, pre) {
     + `<span class="poi-pick pkg-pickup"><input class="ti" placeholder="pickup location" autocomplete="off"></span>`
     + `<span class="pick-del" title="remove">✕</span>`;
   picks.appendChild(r);
-  attachPoiPicker(r.querySelector(".pkg-pickup"), refreshRewardRows);
+  attachPoiPicker(r.querySelector(".pkg-pickup"), refreshRewardRows, { strict: true });
   clickable(r.querySelector(".pick-del"), () => { r.remove(); refreshRewardRows(); });
   if (pre) setPickedPoi(r.querySelector(".pkg-pickup"), pre.from_id, pre.from_name);
   return r;
@@ -12118,6 +12137,7 @@ function setPickedPoi(wrap, id, name) {
   if (id == null || name == null) return;
   const input = wrap.querySelector("input");
   input.value = name; input.dataset.poiId = id;
+  markPoiUnresolved(input, false);
   wrap.classList.add("picked");
 }
 
@@ -12211,32 +12231,67 @@ function buildRewards() {
 
 // Type-to-search POI picker resolving to a POI id (stored on the input's
 // dataset). `wrap` is the .poi-pick span; the resolved id rides on its input.
-function attachPoiPicker(wrap, onPick) {
+//
+// `strict` is for planner fields, where a location that is only TEXT is worse
+// than useless: the planner used to drop the package (or ignore the start)
+// silently, so typing "ruin" for Ruin Station deleted that stop and every stop
+// that only existed for its cargo. A strict field resolves typed text on blur
+// when it names exactly one known location (an exact name, or the only search
+// hit), and otherwise marks itself aria-invalid. Planners call
+// settlePoiPickers() before reading, so a click on Plan straight after typing
+// still sees the resolution. Free-text fields (inventory location, rally point)
+// leave it off.
+function attachPoiPicker(wrap, onPick, { strict = false } = {}) {
   const input = wrap.querySelector("input");
   const drop = document.createElement("div");
   drop.className = "poi-drop"; drop.hidden = true;
   wrap.appendChild(drop);
   let timer = null;
+  const pick = (p) => {
+    input.value = p.name; input.dataset.poiId = p.id;
+    wrap.classList.add("picked"); drop.hidden = true;
+    markPoiUnresolved(input, false);
+    if (onPick) onPick(p);
+  };
+  if (strict) {
+    wrap.dataset.strict = "1";
+    let pending = null;
+    wrap._settle = () => {
+      const q = input.value.trim();
+      if (!q || input.dataset.poiId) { markPoiUnresolved(input, false); return Promise.resolve(); }
+      if (pending && pending.q === q) return pending.p;
+      const p = fetch(`/api/pois?q=${encodeURIComponent(q)}&limit=12`).then(r => r.json()).catch(() => [])
+        .then(pois => {
+          pending = null;
+          // The player kept typing (or picked) while this was in flight.
+          if (input.value.trim() !== q || input.dataset.poiId) return;
+          const exact = pois.filter(x => x.name.toLowerCase() === q.toLowerCase());
+          const hit = exact.length === 1 ? exact[0] : (pois.length === 1 ? pois[0] : null);
+          if (hit) pick(hit);
+          else markPoiUnresolved(input, true);
+        });
+      pending = { q, p };
+      return p;
+    };
+  }
   input.addEventListener("input", () => {
     wrap.classList.remove("picked"); input.dataset.poiId = "";   // typing invalidates a prior pick
+    markPoiUnresolved(input, false);
     if (onPick) onPick(null);    // typing here also supersedes any other start mode
     clearTimeout(timer);
     const q = input.value.trim();
     if (q.length < 2) { drop.hidden = true; return; }
     timer = setTimeout(async () => {
       const pois = await fetch(`/api/pois?q=${encodeURIComponent(q)}&limit=12`).then(r => r.json()).catch(() => []);
+      // Left the field (or it resolved) while this was in flight: don't pop a list open.
+      if (document.activeElement !== input || input.dataset.poiId) return;
       drop.innerHTML = "";
       for (const p of pois) {
         const it = document.createElement("div");
         it.className = "poi-opt";
         it.setAttribute("role", "option");
         it.innerHTML = `${esc(p.name)} <span class="muted">${esc(p.container)} · ${esc(p.system)}</span>`;
-        it._pick = () => {
-          input.value = p.name; input.dataset.poiId = p.id;
-          wrap.classList.add("picked"); drop.hidden = true;
-          if (onPick) onPick(p);
-          input.focus();
-        };
+        it._pick = () => { pick(p); input.focus(); };
         // mousedown (not click) so the pick lands before the input's blur hides the drop.
         it.onmousedown = (e) => { e.preventDefault(); it._pick(); };
         drop.appendChild(it);
@@ -12244,8 +12299,39 @@ function attachPoiPicker(wrap, onPick) {
       drop.hidden = pois.length === 0;
     }, 160);
   });
-  input.addEventListener("blur", () => setTimeout(() => { drop.hidden = true; }, 120));
+  input.addEventListener("blur", () => {
+    clearTimeout(timer);
+    setTimeout(() => { drop.hidden = true; }, 120);
+    // After the drop's own pick (mousedown / Enter) has had its chance to land.
+    if (wrap._settle) setTimeout(() => { if (document.activeElement !== input) wrap._settle(); }, 150);
+  });
   attachPickerKeys(input, drop);
+}
+
+// A strict picker's text that names no known location: red outline + a
+// tooltip, cleared the moment the player types or picks.
+function markPoiUnresolved(input, bad) {
+  if (bad) {
+    input.setAttribute("aria-invalid", "true");
+    input.title = `"${input.value.trim()}" isn't a known location. Pick one from the list.`;
+  } else if (input.getAttribute("aria-invalid")) {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("title");
+  }
+}
+
+// Resolve every strict picker under `root` (or the given inputs' pickers) that
+// still holds typed text, then return the inputs left unresolved.
+async function settlePoiPickers(...roots) {
+  const wraps = [];
+  for (const r of roots) {
+    if (!r) continue;
+    if (r.matches && r.matches(".poi-pick[data-strict]")) wraps.push(r);
+    else wraps.push(...r.querySelectorAll(".poi-pick[data-strict]"));
+  }
+  await Promise.all(wraps.map(w => w._settle()));
+  return wraps.map(w => w.querySelector("input"))
+    .filter(i => i.value.trim() && !i.dataset.poiId);
 }
 
 // Ship, start, danger and trip settings — shared by /api/route/plan, /run and
@@ -12264,45 +12350,75 @@ async function planRoute() {
   const usable = Number($("route-scu").value);
   const msg = $("route-plan-msg");
   if (!(usable > 0)) { msg.textContent = "pick a ship / set a usable SCU first"; return; }
-  if (routeSell) return planSell(usable);
-  const packages = [];
-  let skipped = 0;
-  for (const row of $("route-pkgs").children) {
+  // Typed-but-unpicked locations first: resolve the unambiguous ones, mark the rest.
+  const startWrap = $("route-start-poi").parentElement;
+  const unresolved = await settlePoiPickers(startWrap, $("route-pkgs"));
+  if (routeSell) {
+    if (unresolved.length) {
+      unresolved[0].focus();
+      routePlanSay(`⚠ Not planned. ${unresolved.map(x => `"${x.value.trim()}"`).join(", ")} isn't a known location. Pick it from the list.`, "error");
+      return;
+    }
+    return planSell(usable);
+  }
+  // A row with anything in it must be complete. Skipping it (the old rule) drops
+  // its cargo AND every stop that only existed for that cargo, and the plan looks
+  // fine. Fully blank rows are still ignored.
+  const packages = [], problems = [];
+  const startBad = unresolved.includes($("route-start-poi"));
+  if (startBad) problems.push(`Start "${$("route-start-poi").value.trim()}" isn't a known location`);
+  [...$("route-pkgs").children].forEach((row, i) => {
+    const n = i + 1;
     const to = row.querySelector(".pkg-to input");
     const scu = Number(row.querySelector(".pkg-scu").value);
     const commodity = row.querySelector(".pkg-commodity").value.trim();
     const contract = row.querySelector(".pkg-contract").value.trim() || null;
+    const locs = [...row.querySelectorAll(".poi-pick input")];
+    if (!rowHasContent(row) && !locs.some(x => x.value.trim())) return;
+    const bad = locs.filter(x => unresolved.includes(x));
+    const unknown = bad.map(x => `"${x.value.trim()}"`).join(", ");
     if (row.classList.contains("route-pkg-group")) {
       // one delivery total spread over every listed pickup (split unknown): emit
       // a package per pickup, sharing the group id + carrying the total once.
-      const picks = [...row.querySelectorAll(".pkg-pickup input")].filter(i => i.dataset.poiId);
-      if (!to.dataset.poiId || !(scu > 0) || !picks.length) { skipped++; continue; }
-      for (const pk of picks)
+      const picks = [...row.querySelectorAll(".pkg-pickup input")].filter(x => x.dataset.poiId);
+      if (bad.length) problems.push(`Row ${n}: ${unknown} isn't a known location`);
+      else if (!to.dataset.poiId) problems.push(`Row ${n}: pick where it's delivered`);
+      else if (!picks.length) problems.push(`Row ${n}: pick at least one pickup`);
+      else if (!(scu > 0)) problems.push(`Row ${n}: set the total SCU`);
+      else for (const pk of picks)
         packages.push({ commodity, scu: 0, group: row.dataset.group, group_scu: scu,
           contract, from_id: Number(pk.dataset.poiId), to_id: Number(to.dataset.poiId) });
-      continue;
+      return;
     }
     const from = row.querySelector(".pkg-from input");
     // A non-SCU inventory item (#48) is a 0-SCU stop on purpose; a contract row
     // with no SCU is still an entry mistake, so only seeded rows may be 0.
     const scuOk = scu > 0 || (row.dataset.zeroOk === "1" && scu === 0);
-    if (!from.dataset.poiId || !to.dataset.poiId || !scuOk) { skipped++; continue; }
-    packages.push({ commodity, scu, contract, from_id: Number(from.dataset.poiId), to_id: Number(to.dataset.poiId),
+    if (bad.length) problems.push(`Row ${n}: ${unknown} isn't a known location`);
+    else if (!from.dataset.poiId || !to.dataset.poiId) problems.push(`Row ${n}: pick both from and to`);
+    else if (!scuOk) problems.push(`Row ${n}: set an SCU amount`);
+    else packages.push({ commodity, scu, contract, from_id: Number(from.dataset.poiId), to_id: Number(to.dataset.poiId),
       // A row from Inventory names its holding, so a finished run can update it (#48 v2).
       ...(row.dataset.pkgId ? { id: row.dataset.pkgId } : row.dataset.holdingId ? { id: `h${row.dataset.holdingId}` } : {}) });
+  });
+  if (problems.length) {
+    if (unresolved.length) unresolved[0].focus();
+    routePlanSay(`⚠ Not planned. ${problems.join(". ")}.`
+      + (unresolved.length ? " Pick each location from the list." : ""), "error");
+    return;
   }
-  if (!packages.length) { msg.textContent = "add a complete package: pick from + to and a SCU amount"; return; }
+  if (!packages.length) { routePlanSay("add a package: pick from + to and a SCU amount", "error"); return; }
   lastPlanInput = { packages, usable_scu: usable, rewards: buildRewards(), ...routeCommonPayload(),
                     ...routeInventoryPayload() };
-  haloPlanSay("planning…", "status");
+  routePlanSay("planning…", "status");
   let res;
   try {
     const r = await fetch("/api/route/plan", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(lastPlanInput) });
-    if (!r.ok) { const d = await r.json().catch(() => ({})); haloPlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
+    if (!r.ok) { const d = await r.json().catch(() => ({})); routePlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
     res = await r.json();
-  } catch { haloPlanSay("⚠ network error", "error"); return; }
-  msg.textContent = skipped ? `${skipped} incomplete row skipped` : "";
+  } catch { routePlanSay("⚠ network error", "error"); return; }
+  msg.textContent = "";
   renderPlan(res);
 }
 
@@ -12573,6 +12689,13 @@ function showRunComplete(done) {
     : "";
   box.innerHTML = `<div class="panel route-run-panel"><div class="run-head"><h2>ROUTE COMPLETE</h2></div>`
     + `<p class="route-feasible">✓ All cargo delivered${n ? " across " + n + " stops" : ""}. Nice hauling.</p>`
+    + (done && done.actual_time_s
+      ? `<p class="muted">⏱ Took <b>${esc(fmtDur(done.actual_time_s))}</b>`
+        + (done.est_time_s ? `; the planner estimated ${esc(fmtDur(done.est_time_s))}.` : ".") + `</p>`
+      : done && done.clocked_s != null
+      ? `<p class="muted">⏱ The clock ran ${esc(fmtClock(done.clocked_s))}, too short against the `
+        + `${esc(fmtDur(done.est_time_s))} plan to be the whole run (started late?), so the estimate stands.</p>`
+      : "")
     + follow + `<button id="run-clear" class="active">Plan another route</button></div>`;
   $("run-clear").onclick = clearRun;
   if (inv) $("run-inv-apply").onclick = () => applyRunInventory(done);
@@ -12613,7 +12736,7 @@ function clearRoute() {
   refreshContractList();        // rebuilds + hides the (now empty) payout rows
   routeStartHere = false; routeStartArmed = false;
   const sp = $("route-start-poi");
-  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked");
+  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked"); markPoiUnresolved(sp, false);
   updateStartUI();
   lastPlanInput = null;
   $("route-result").hidden = true; $("route-result").innerHTML = "";
@@ -12633,10 +12756,12 @@ async function abandonRun() {
 function runSig(run) {
   if (!run) return "none";
   return [run.id, run.active, run.arrived, run.onboard_scu, run.done,
+    run.clock ? `${run.clock.running}${run.clock.started}` : "",
     run.stops.map(s => s.pickups.concat(s.dropoffs).map(p => p.state).join("")).join("|")].join(":");
 }
 function maybeRenderRun(run) {
   if (runComplete && !run) return;   // keep the completion card up until cleared
+  syncRunClock(run);
   const sig = runSig(run);
   if (sig === lastRunSig) return;
   renderRun(run);
@@ -12743,6 +12868,7 @@ function renderRun(run) {
   h += `<div class="run-onboard"><span class="muted">${esc(run.ship || "ship")}</span>`
     + `<div class="run-bar"><div class="run-bar-fill" style="width:${pct}%"></div></div>`
     + `<span><b>${run.onboard_scu}</b> / ${cap} SCU aboard</span></div>`;
+  if (!run.done) h += runClockHtml(run);
   h += routeStepper(run.stops, run.active);
   if (run.done) {
     h += `<p class="route-feasible">✓ Run complete — all cargo delivered. Fly safe.</p></div>`;
@@ -12781,6 +12907,49 @@ function renderRun(run) {
     cb.onchange = () => patchRun({ group: cb.dataset.group, state: cb.dataset.state });
   });
   box.querySelectorAll("[data-advance]").forEach(b => { b.onclick = () => patchRun({ advance: true }); });
+  box.querySelectorAll("[data-clock]").forEach(b => { b.onclick = () => patchRun({ clock: b.dataset.clock }); });
+  syncRunClock(run);
+}
+
+// ---- run clock ----
+// The planner's time is a nominal model (QT at a fixed speed, 2 min a stop)
+// that testers report is about half the real time. A timed run reports its
+// real time in history, aUEC/hour and the leaderboard, and is what will
+// calibrate the estimate. The last delivery stops the clock server-side.
+function fmtClock(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p2 = (x) => String(x).padStart(2, "0");
+  return h ? `${h}:${p2(m)}:${p2(sec)}` : `${m}:${p2(sec)}`;
+}
+function runClockHtml(run) {
+  const c = run.clock || {}, est = run.est_time_s ? fmtDur(run.est_time_s) : null;
+  const planned = est ? `<span class="muted">planned ~${esc(est)}</span>` : "";
+  if (!c.started)
+    return `<div class="run-clock"><button data-clock="start" class="active">▶ Start clock</button>`
+      + `<span class="muted hint">Start it as you undock, pause for anything that isn't the run. `
+      + `Timed runs show your real aUEC/hour and fix the planner's time estimates.</span></div>`;
+  return `<div class="run-clock${c.running ? " running" : ""}">⏱ <span class="t" id="run-clock-t">${fmtClock(c.elapsed_s)}</span>`
+    + planned + (c.running
+      ? `<button data-clock="pause">⏸ Pause</button>`
+      : `<span class="muted">paused</span><button data-clock="start">▶ Resume</button>`)
+    + `</div>`;
+}
+function runClockNow() {
+  if (!runClockBase) return 0;
+  return runClockBase.elapsed + (runClockBase.running ? (performance.now() - runClockBase.at) / 1000 : 0);
+}
+function syncRunClock(run) {
+  const c = run && !run.done && run.clock;
+  runClockBase = c ? { elapsed: c.elapsed_s || 0, at: performance.now(), running: !!c.running } : null;
+  if (runClockBase && runClockBase.running && !runClockTicker)
+    runClockTicker = setInterval(() => {
+      const el = $("run-clock-t");
+      if (!runClockBase || !runClockBase.running || !el) { clearInterval(runClockTicker); runClockTicker = null; return; }
+      el.textContent = fmtClock(runClockNow());
+    }, 1000);
+  const el = $("run-clock-t");
+  if (el) el.textContent = fmtClock(runClockNow());
 }
 
 // A package checkbox at the active stop. "load" toggles pending<->onboard,
@@ -13499,7 +13668,7 @@ function applyTradeConfig(cfg) {
   // start-from: live position vs a picked POI vs neither.
   cancelTradeHere();
   const sp = $("trade-start-poi");
-  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked");
+  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked"); markPoiUnresolved(sp, false);
   $("trade-start-msg").textContent = "";
   if (cfg.start_here) { tradeStartHere = false; toggleTradeHere(); }
   else if (cfg.start_id) {
@@ -13618,7 +13787,7 @@ function wireTradePlanner() {
     $("trade-fresh-days").disabled = !$("trade-fresh-on").checked;
     renderTradeSuggest(); renderTradeRuleChips(); });
   $("trade-fresh-days").addEventListener("input", () => { renderTradeSuggest(); renderTradeRuleChips(); });
-  attachPoiPicker($("trade-start-poi").parentElement, () => cancelTradeHere());
+  attachPoiPicker($("trade-start-poi").parentElement, () => cancelTradeHere(), { strict: true });
   $("trade-here").onclick = toggleTradeHere;
   $("trade-commodity-btn").onclick = addTradeCommodity;
   $("trade-commodity-add").addEventListener("keydown", e => {
@@ -13707,7 +13876,7 @@ function setTradeMode(mode) {
 function toggleTradeHere() {
   tradeStartHere = !tradeStartHere;
   const inp = $("trade-start-poi");
-  if (tradeStartHere) { inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); }
+  if (tradeStartHere) { inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false); }
   $("trade-here").classList.toggle("active", tradeStartHere);
   $("trade-start-msg").textContent = tradeStartHere
     ? "start: " + (typeof currentLocLabel === "function" && lastState ? currentLocLabel() : "your live position") + " ✓" : "";
@@ -13828,6 +13997,12 @@ async function updateLegLive(wrap) {
 function buildTradePlanBody(msg) {
   const usable = Number($("trade-scu").value);
   if (!(usable > 0)) { msg.textContent = "pick a ship / set a usable SCU first"; return null; }
+  const st = $("trade-start-poi");
+  if (!tradeStartHere && st.value.trim() && !st.dataset.poiId) {   // never plan from a start we silently dropped
+    markPoiUnresolved(st, true);
+    msg.textContent = `⚠ Start "${st.value.trim()}" isn't a known location. Pick it from the list.`;
+    return null;
+  }
   // `stops` (#34) rides on every mode: the solver drops unusable stops, manual legs
   // just get badged. Like avoid_mode, it's a property of the ship, not of the mode.
   // `loading` (#46) rides on every mode too, for the same reason: how the cargo
@@ -13881,6 +14056,7 @@ function buildTradePlanBody(msg) {
 
 async function planTrade() {
   const msg = $("trade-plan-msg");
+  await settlePoiPickers($("trade-start-poi").parentElement);
   const body = buildTradePlanBody(msg);
   if (!body) return;
   tradeLastInput = body;
@@ -13892,7 +14068,7 @@ async function planTrade() {
     if (!r.ok) { const d = await r.json().catch(() => ({})); msg.textContent = "⚠ " + (d.detail || "plan failed"); return; }
     res = await r.json();
   } catch { msg.textContent = "⚠ network error"; return; }
-  haloPlanSay("", "status");
+  msg.textContent = "";
   renderTradePlan(res);
 }
 
@@ -13900,7 +14076,7 @@ function clearTrade() {
   $("trade-legs").innerHTML = ""; tradeFilter = []; renderTradeChips();
   $("trade-result").hidden = true; $("trade-plan-msg").textContent = "";
   cancelTradeHere();
-  $("trade-start-poi").value = ""; $("trade-start-poi").dataset.poiId = "";
+  $("trade-start-poi").value = ""; $("trade-start-poi").dataset.poiId = ""; markPoiUnresolved($("trade-start-poi"), false);
   if (tradeMode === "manual") addTradeLegRow();
 }
 
@@ -22168,7 +22344,7 @@ function toggleHaloStartHere() {
   }
   haloStartArmed = true;
   const inp = $("halo-start-poi");
-  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked");
+  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false);
   updateHaloStartUI();
 }
 function resolveHaloStartArm() {     // a live fix arrived → arm becomes active
@@ -22182,7 +22358,7 @@ function cancelHaloStartHere() {     // picking/typing a start POI wins
 }
 function haloUseLiveStart() {        // Refine: a fix already exists → active now
   const inp = $("halo-start-poi");
-  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked");
+  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false);
   haloStartArmed = false; haloStartHere = true; updateHaloStartUI();
 }
 
@@ -26050,13 +26226,26 @@ function haloPlanFailed(text, retry) {
   if (msg) msg.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
 }
 
+// The typed start, resolved onto `body` — or refused, never silently dropped:
+// an unpicked start used to plan from wherever the solver liked.
+async function haloStartInto(body) {
+  const bad = await settlePoiPickers($("halo-start-poi").parentElement);
+  if (bad.length) {
+    bad[0].focus();
+    haloPlanSay(`⚠ Start "${bad[0].value.trim()}" isn't a known location. Pick it from the list.`, "error");
+    return false;
+  }
+  const sid = $("halo-start-poi").dataset.poiId;
+  if (sid) body.start_poi_id = Number(sid);
+  return true;
+}
+
 async function planHaloZone(z) {
   // Pin by slug + the zone's own system (slugs are only unique per system,
   // so a bare slug can be ambiguous across systems).
   const body = { pocket_key: z.key, allow_staging: $("halo-staging").checked };
   if (z.system) body.system = z.system;
-  const sid = $("halo-start-poi").dataset.poiId;
-  if (sid) body.start_poi_id = Number(sid);
+  if (!(await haloStartInto(body))) return;
   const ship = $("halo-ship").value.trim();
   if (ship) { body.ship = ship; if (!$("halo-drive-wrap").hidden && $("halo-qd").value) body.qd = $("halo-qd").value; }
   if (avoidPoiIds().length) body.avoid_poi_ids = avoidPoiIds();
@@ -26077,8 +26266,7 @@ async function planHaloZone(z) {
 async function planHaloGap() {
   const body = { gap: true, system: "Nyx",
                  allow_staging: $("halo-staging").checked };
-  const sid = $("halo-start-poi").dataset.poiId;
-  if (sid) body.start_poi_id = Number(sid);
+  if (!(await haloStartInto(body))) return;
   const ship = $("halo-ship").value.trim();
   if (ship) { body.ship = ship; if (!$("halo-drive-wrap").hidden && $("halo-qd").value) body.qd = $("halo-qd").value; }
   if (avoidPoiIds().length) body.avoid_poi_ids = avoidPoiIds();
@@ -26294,7 +26482,7 @@ function wireHaloFinder() {
   attachHaloFieldPicker();
   renderHaloCredit();
   attachPoiPicker($("halo-target-poi").parentElement, () => refreshHaloAfter());
-  attachPoiPicker($("halo-start-poi").parentElement, cancelHaloStartHere);
+  attachPoiPicker($("halo-start-poi").parentElement, cancelHaloStartHere, { strict: true });
   $("halo-here").onclick = toggleHaloStartHere;
   updateHaloStartUI();
   attachHaloShipPicker();
@@ -26334,8 +26522,12 @@ function wireHaloFinder() {
 // Validation and network failures used to render in the same 12px dim grey as
 // the hint beside them, so "pick a field first" read as advice rather than a
 // refusal. role=alert + a warn colour make the refusal legible.
-function haloPlanSay(text, kind, retry) {
-  const msg = $("halo-plan-msg");
+// Each planner says it into ITS OWN line: the cargo planner once called
+// haloPlanSay, so its server errors landed on Prospector's hidden view.
+function haloPlanSay(text, kind, retry) { planSay("halo-plan-msg", text, kind, retry); }
+function routePlanSay(text, kind, retry) { planSay("route-plan-msg", text, kind, retry); }
+function planSay(id, text, kind, retry) {
+  const msg = $(id);
   if (!msg) return;
   msg.textContent = text;
   msg.className = kind === "error" ? "halo-plan-err" : "muted";
@@ -26385,8 +26577,7 @@ async function planHalo() {
     if (!uuid) { haloPlanSay("pick a field first", "error"); return; }
     body.field_uuid = uuid;
   }
-  const sid = $("halo-start-poi").dataset.poiId;
-  if (sid) body.start_poi_id = Number(sid);
+  if (!(await haloStartInto(body))) return;
   const ship = $("halo-ship").value.trim();
   if (ship) {
     body.ship = ship;
