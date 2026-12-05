@@ -74,8 +74,13 @@ and click `Start`. You're on, and run 1 is going.
   they still send or get. **Payments** is one list for the whole session:
   pay anyone at any point with **Mark sent**, and the recipient confirms.
   Later sales only add what's new. A mistake is voided (✕), never erased.
+- **Timeline** shows everyone's stretches against the runs. Tap a stretch
+  to fix its times or delete it, or **+** to add one somebody forgot to
+  tap. It works after the session ends too, and every change is logged.
+  A chip on for 4 hours with no tap says **still on?**, a hint to check.
 - **End session** checks everyone out and ends the current run. Its runs stay
-  on the page to be sold and paid out.
+  on the page to be sold and paid out. A session left with no activity for
+  12 hours ends itself, at its last activity.
 
 ### Setup — build the roster
 

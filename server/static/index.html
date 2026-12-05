@@ -3231,6 +3231,30 @@
   .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
   .rs-note { font-size: 12px; margin-top: 10px; }
   .rs-end { display: flex; gap: 8px; margin-top: 14px; }
+  .rs-check { font-size: 11px; color: var(--warn); border: 1px dashed var(--warn); border-radius: 3px; padding: 0 4px; margin-left: 2px; }
+  .rs-tl-scroll { overflow-x: auto; margin: 6px 0; }
+  .rs-tl-grid { min-width: 520px; }
+  .rs-tl-row { display: grid; grid-template-columns: 110px 1fr 28px; align-items: center; gap: 8px; min-height: 26px; }
+  .rs-tl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .rs-tl-track { position: relative; height: 18px; background: var(--track); border-radius: 3px; }
+  .rs-tl-head .rs-tl-track, .rs-tl-runs .rs-tl-track { background: none; }
+  .rs-tl-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .rs-tl-run { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border); font-size: 11px; color: var(--dim); padding-left: 4px; overflow: hidden; white-space: nowrap; }
+  .rs-tl-line { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--border); }
+  .rs-tl-bar { position: absolute; top: 3px; height: 12px; border: 0; padding: 0; border-radius: 2px; background: var(--accent); }
+  .rs-tl-bar.open { background: linear-gradient(90deg, var(--accent) 70%, transparent); }
+  button.rs-tl-bar { cursor: pointer; }
+  button.rs-tl-bar:hover, button.rs-tl-bar:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  .rs-tl-add { width: 24px; height: 22px; padding: 0; border: 1px solid var(--border); background: none; color: var(--dim); border-radius: 3px; cursor: pointer; }
+  .rs-tl-add:hover, .rs-tl-add:focus-visible { color: var(--text); border-color: var(--accent); }
+  .rs-tl-form #rs-st-why { width: 100%; margin: 6px 0; }
+  .rs-tl-form .muted { font-size: 13px; }
+  @media (max-width: 560px) {   /* fit the phone instead of scrolling sideways */
+    .rs-tl-grid { min-width: 0; }
+    .rs-tl-row { grid-template-columns: 68px 1fr 24px; gap: 6px; }
+    .rs-tl-name { font-size: 12px; }
+  }
+  .rs-tl-form p.muted { margin: 4px 0; }
   .rs-toast { flex-wrap: wrap; max-width: calc(100vw - 24px); }
   .rs-tbtn { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--accent);
     font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; }
@@ -18502,7 +18526,8 @@ function sessionTick() {
 
 function sessionChip(c, manage) {
   const body = c.on
-    ? `<span class="rs-dot" aria-hidden="true">●</span>${esc(c.name)} <span class="rs-t" data-since="${c.since}"></span>`
+    ? `<span class="rs-dot" aria-hidden="true">●</span>${esc(c.name)} <span class="rs-t" data-since="${c.since}"></span>` +
+      (c.check ? ` <span class="rs-check" title="On 4 hours with no tap. Still on?">still on?</span>` : "")
     : `<span class="rs-dot" aria-hidden="true">○</span>${esc(c.name)} <span class="rs-t">${c.since ? `left ${esc(sessHM(c.since))}` : ""}</span>`;
   const cls = `rs-chip${c.on ? " on" : ""}${c.is_me ? " me" : ""}`;
   if (!manage) return `<span class="${cls}">${body}</span>`;
@@ -18565,11 +18590,13 @@ function drawSession(op) {
     op.runs.slice().reverse().map(r => sessionRunRow(r, op, op.can_manage)).join("") +
     (!earlier.length ? `<p class="muted rs-note">Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>` : "") +
     `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it.</p>` +
+    sessionTimelineHtml(op) +
     sessionMoneyHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
       (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
     `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
-      op.log.slice().reverse().map(e => `<li><span class="op-times">${esc(fmtEventTime(e.at))}</span> <b>${esc(e.actor_name)}</b> ${esc(e.text)}</li>`).join("") +
+      op.log.slice().reverse().map(e => `<li><time datetime="${esc(e.at)}">${esc(fmtEventTime(e.at))}</time> <span><b>${esc(e.actor_name)}</b> ${esc(e.text)}` +
+        (e.reason ? ` <span class="op-reason">— “${esc(e.reason)}”</span>` : "") + `</span></li>`).join("") +
     `</ul></details></div>`;
   sessionTick();
   if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
@@ -18730,6 +18757,7 @@ function bindSession(op) {
     catch (err) { sessionFail(err); }
   });
   bindOpTransfers(root, `/api/ops/${op.id}/session/transfers/mark`);
+  bindSessionTimeline(op);
   if ($("rs-end")) $("rs-end").onclick = async () => {
     const still = op.crew.filter(c => c.on).map(c => c.name);
     const msg = still.length
@@ -18742,6 +18770,117 @@ function bindSession(op) {
     if (!(await confirmDialog("Nothing from this session is kept.", { title: "Discard this session?", confirmLabel: "Discard", danger: true }))) return;
     try { await sessionPost(op, "", null, "DELETE"); location.hash = "#/ops"; } catch (err) { sessionFail(err); }
   };
+}
+
+// TIMELINE (#51 slice 3, §4.2): one bar per person, their stretches on it and
+// the run boundaries as lines. Tapping a stretch opens a small editor (start /
+// end / delete); "+" on a row adds one someone forgot to tap. Every edit is
+// logged old → new, and shares re-derive (only unmarked payments re-plan).
+function sessionTimelineHtml(op) {
+  if (!op.stints || !op.stints.length) return "";
+  const t0 = op.started_at, t1 = op.ended_at || op.now, span = Math.max(60, t1 - t0);
+  const pct = t => `${(Math.min(Math.max(t, t0), t1) - t0) / span * 100}%`;
+  const edit = op.can_manage && op.phase !== "closed";
+  const lines = op.runs.slice(1).map(r => `<span class="rs-tl-line" style="left:${pct(r.started_at)}"></span>`).join("");
+  const first = {};
+  op.stints.forEach(x => { first[x.roster_id] = Math.min(first[x.roster_id] ?? Infinity, x.in_at); });
+  const people = op.crew.filter(c => first[c.roster_id] != null).sort((a, b) => first[a.roster_id] - first[b.roster_id]);
+  // Hour ticks, at most ~8 of them.
+  const step = Math.max(1, Math.ceil(span / 3600 / 8)) * 3600;
+  const ticks = [];
+  for (let h = Math.ceil(t0 / 3600) * 3600; h <= t1; h += step) ticks.push(h);
+  const runs = op.runs.map(r => {
+    const w = ((r.ended_at || t1) - r.started_at) / span * 100;
+    return `<span class="rs-tl-run" style="left:${pct(r.started_at)};width:${w}%" title="Run ${r.n}">#${r.n}</span>`;
+  }).join("");
+  const row = c => {
+    const bars = op.stints.filter(x => x.roster_id === c.roster_id).map(x => {
+      const end = x.out_at ?? t1, w = Math.max(0.6, (end - x.in_at) / span * 100);
+      const label = `${c.name}: ${sessHM(x.in_at)}–${x.out_at ? sessHM(x.out_at) : "still on"}`;
+      return edit
+        ? `<button type="button" class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" data-rs-st="${x.id}" aria-label="${esc(label)}, edit" title="${esc(label)}"></button>`
+        : `<span class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" title="${esc(label)}"></span>`;
+    }).join("");
+    return `<div class="rs-tl-row"><span class="rs-tl-name">${esc(c.name)}</span><span class="rs-tl-track">${lines}${bars}</span>` +
+      (edit ? `<button type="button" class="rs-tl-add" data-rs-stadd="${c.roster_id}" aria-label="Add a stretch for ${esc(c.name)}" title="Add a stretch">+</button>` : `<span></span>`) + `</div>`;
+  };
+  return `<details class="op-sub rs-tl"${op.phase === "live" ? "" : " open"}><summary class="ev-section-h">Timeline</summary>` +
+    `<div class="rs-tl-scroll"><div class="rs-tl-grid">` +
+    `<div class="rs-tl-row rs-tl-head"><span class="rs-tl-name"></span><span class="rs-tl-track">` +
+      ticks.map(h => `<span class="rs-tl-tick" style="left:${pct(h)}">${esc(sessHM(h))}</span>`).join("") + `</span><span></span></div>` +
+    `<div class="rs-tl-row rs-tl-runs"><span class="rs-tl-name muted">runs</span><span class="rs-tl-track">${runs}</span><span></span></div>` +
+    people.map(row).join("") + `</div></div>` +
+    (edit ? `<p class="muted rs-note">Tap a stretch to fix its times or delete it; + adds one someone forgot to tap.</p>` : "") +
+    `<div id="rs-tl-edit"></div></details>`;
+}
+
+// "HH:MM" from a time input → epoch seconds, on the session's day (or the next
+// one when the session ran past midnight and the time is before its start).
+function sessionAt(op, hhmm) {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(":").map(Number), d = new Date(op.started_at * 1000);
+  d.setHours(h, m, 0, 0);
+  let at = d.getTime() / 1000;
+  if (at < op.started_at - 60) at += 86400;
+  return at;
+}
+function sessionHHMM(t) {
+  const d = new Date(t * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function bindSessionTimeline(op) {
+  const box = $("rs-tl-edit");
+  if (!box) return;
+  const marked = (op.money && op.money.transfers || []).some(t => t.stored);
+  const open = (st, rid) => {
+    const c = op.crew.find(x => x.roster_id === (st ? st.roster_id : rid));
+    const live = op.phase === "live";
+    const minAt = op.started_at;
+    // Keep the in-progress stretch open unless they type an end.
+    box.innerHTML = `<div class="ev-form-card rs-sale rs-tl-form"><div class="ev-section-h">${st ? "Fix" : "Add"} a stretch · ${esc(c ? c.name : "?")}</div>` +
+      `<div class="op-quick-row"><label class="rs-s-lab">On at <input type="time" class="ti" id="rs-st-in" value="${st ? sessionHHMM(st.in_at) : ""}"></label>` +
+      `<label class="rs-s-lab">Off at <input type="time" class="ti" id="rs-st-out" value="${st && st.out_at ? sessionHHMM(st.out_at) : ""}"></label>` +
+      (live ? `<span class="muted">Leave Off empty if they're still on.</span>` : "") + `</div>` +
+      `<input class="ti" id="rs-st-why" maxlength="200" placeholder="Reason (optional)">` +
+      (marked ? `<p class="muted">Payments already marked stay as they are; the rest re-plan from the new times.</p>` : "") +
+      `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-st-save">Save</button>` +
+      (st ? `<button type="button" class="ev-btn danger" id="rs-st-del">Delete stretch</button>` : "") +
+      `<button type="button" class="ev-btn" id="rs-st-x">Cancel</button><span class="muted" id="rs-st-msg" role="status"></span></div></div>`;
+    $("rs-st-in").focus();
+    $("rs-st-x").onclick = () => { box.innerHTML = ""; };
+    $("rs-st-save").onclick = async () => {
+      const in_at = sessionAt(op, $("rs-st-in").value);
+      let out_at = sessionAt(op, $("rs-st-out").value);
+      if (in_at == null) { $("rs-st-msg").textContent = "Give a start time."; return; }
+      if (out_at != null && out_at <= in_at) out_at += 86400;   // past midnight
+      // Typed to the minute: keep the stored seconds when the minute is unchanged.
+      const keep = (orig, v) => orig != null && v != null && sessionHHMM(orig) === sessionHHMM(v) ? orig : v;
+      const body = { in_at: st ? keep(st.in_at, in_at) : in_at,
+                     out_at: st ? keep(st.out_at, out_at) : out_at,
+                     reason: $("rs-st-why").value.trim() || null };
+      if (body.in_at < minAt) body.in_at = Math.max(body.in_at, minAt);
+      // Said in local time here; the server's check is the same rule.
+      const hit = op.stints.find(x => x.roster_id === c.roster_id && (!st || x.id !== st.id) &&
+        body.in_at < (x.out_at ?? Infinity) && (body.out_at ?? Infinity) > x.in_at);
+      if (hit) { $("rs-st-msg").textContent = `That runs into their stretch ${sessHM(hit.in_at)}–${hit.out_at ? sessHM(hit.out_at) : "now"}.`; return; }
+      try {
+        const v = st ? await sessionPost(op, `/stints/${st.id}`, body, "PUT")
+                     : await sessionPost(op, "/stints", { ...body, roster_id: rid });
+        drawSession(v);
+      } catch (err) { $("rs-st-msg").textContent = err.message; }
+    };
+    if ($("rs-st-del")) $("rs-st-del").onclick = async () => {
+      if (!(await confirmDialog(`${c ? c.name : "Their"}'s stretch ${sessHM(st.in_at)}–${st.out_at ? sessHM(st.out_at) : "now"} is removed and logged.`,
+          { title: "Delete this stretch?", confirmLabel: "Delete", danger: true }))) return;
+      const why = $("rs-st-why").value.trim();
+      try { drawSession(await sessionPost(op, `/stints/${st.id}${why ? `?reason=${encodeURIComponent(why)}` : ""}`, null, "DELETE")); }
+      catch (err) { $("rs-st-msg").textContent = err.message; }
+    };
+  };
+  $("ops-root").querySelectorAll("[data-rs-st]").forEach(b => b.onclick = () =>
+    open(op.stints.find(x => x.id === +b.dataset.rsSt)));
+  $("ops-root").querySelectorAll("[data-rs-stadd]").forEach(b => b.onclick = () => open(null, +b.dataset.rsStadd));
 }
 
 // The 8 s toast after a tap: Undo reverses exactly that tap; Earlier… moves its
