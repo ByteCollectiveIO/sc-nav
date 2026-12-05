@@ -1110,6 +1110,13 @@ def init(db_path) -> None:
         # sold (No take = sold with nothing in; slice 2 adds sales).
         _ensure_column("operations", "session_id", "INTEGER")
         _ensure_column("operations", "sold_at", "TEXT")
+        # Repeat-runs sales/expenses (#51 slice 2) live in the SESSION's ledger
+        # and name the runs they cover: JSON {run_op_id: weight} (even = all 1;
+        # an uneven split stores the typed aUEC as weights). `closes` = "this
+        # sells everything from these runs" → those runs show sold. NULL covers
+        # = an ordinary op's entry.
+        _ensure_column("op_ledger", "covers", "TEXT")
+        _ensure_column("op_ledger", "closes", "INTEGER NOT NULL DEFAULT 0")
         _conn.execute("CREATE INDEX IF NOT EXISTS operations_session "
                       "ON operations(session_id)")
         # Personal vs org goals + blueprint-seeded craft goals (#14.2). A goal is
@@ -3318,6 +3325,9 @@ def list_op_ledger(op_id: int) -> list[dict]:
     for r in rows:
         d = dict(r)
         d["bonus"] = bool(d.get("bonus"))
+        d["covers"] = ({int(k): v for k, v in _u(d["covers"]).items()}
+                       if d.get("covers") else None)
+        d["closes"] = bool(d.get("closes"))
         out.append(d)
     return out
 
@@ -3326,10 +3336,12 @@ def add_op_ledger(op_id: int, e: dict) -> int:
     with _lock, _conn:
         cur = _conn.execute(
             "INSERT INTO op_ledger (op_id, kind, bonus, amount, roster_id, category, note, "
-            "entered_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            "entered_by, created_at, covers, closes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (op_id, e["kind"], 1 if e.get("bonus") else 0, int(e["amount"]),
              int(e["roster_id"]), e.get("category"), e.get("note"),
-             str(e["entered_by"]), e["created_at"]))
+             str(e["entered_by"]), e["created_at"],
+             _j({str(k): v for k, v in e["covers"].items()}) if e.get("covers") else None,
+             1 if e.get("closes") else 0))
     return cur.lastrowid
 
 

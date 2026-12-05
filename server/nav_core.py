@@ -7025,6 +7025,122 @@ def run_crew(stints: list[dict], run_start: float, run_end: float,
     return out
 
 
+def _round_exact(values: dict) -> dict:
+    """Round exact (Fraction) amounts to whole aUEC ONCE, largest remainder,
+    so the rounded parts add up to the rounded total (no aUEC leaks per step)."""
+    from fractions import Fraction
+    import math
+    if not values:
+        return {}
+    total = round(sum(values.values(), Fraction(0)))
+    floors = {k: math.floor(v) for k, v in values.items()}
+    left = total - sum(floors.values())
+    order = sorted(values, key=lambda k: (-(values[k] - floors[k]), str(k)))
+    for k in order[:max(0, left)]:
+        floors[k] += 1
+    return floors
+
+
+def session_split(crews: dict, entries: list[dict]) -> dict:
+    """The money of a repeat-runs session (docs/mission-profit-tracker.md
+    §4.3/§4.5, #51 slice 2) — one list for the whole session, not one per run.
+
+    `crews` = {run_id: [person_id with a share]} (from run_crew). `entries` =
+    live sales/expenses: {id, kind income|expense, amount, holder (person who
+    holds the sale / paid the expense), covers {run_id: weight}}. Each entry is
+    divided across the runs it covers by weight (even = all 1; an uneven split
+    stores the typed amounts as weights), then each run's part equally among
+    that run's crew. Expenses come off before the split and are paid back to
+    whoever paid them — but only on a run that has had a sale: an expense on a
+    run with nothing sold yet is HELD (nobody is charged for fuel before there
+    is cargo money, and its payer is paid back once the run sells). Amounts
+    are summed exactly across every run and rounded once per person.
+
+    Returns {rows: {person: {share, kept, held, paid, owed, balance, runs}},
+    runs: {run_id: {income, expenses, pot, crew}}, unplaced, held_expenses,
+    totals}. balance > 0 = this person sends money, < 0 = receives it (as
+    derive_op_split). Money on a run with nobody sharing it can't be placed:
+    it stays with whoever holds it (`kept`) and shows in `unplaced`."""
+    from fractions import Fraction
+    zero = Fraction(0)
+
+    def parts(e):
+        covers = {k: Fraction(v) for k, v in (e.get("covers") or {}).items() if Fraction(v) > 0}
+        wsum = sum(covers.values(), zero)
+        return {k: Fraction(int(e["amount"])) * w / wsum for k, w in covers.items()} if wsum else {}
+
+    run_income: dict = {}
+    for e in entries or []:
+        if e["kind"] != "expense":
+            for rid, part in parts(e).items():
+                run_income[rid] = run_income.get(rid, zero) + part
+    share_x: dict = {}       # each person's exact share of the pots
+    credit_x: dict = {}      # expenses they paid that count (paid back)
+    keep_x: dict = {}        # unplaceable money that stays with its holder
+    held: dict = {}
+    paid: dict = {}
+    runs = {rid: {"income": zero, "expenses": zero, "crew": len(set(c))}
+            for rid, c in (crews or {}).items()}
+    unplaced = zero
+    pending = zero
+    for e in entries or []:
+        amt = int(e["amount"])
+        expense = e["kind"] == "expense"
+        holder = e["holder"]
+        if expense:
+            paid[holder] = paid.get(holder, 0) + amt
+        else:
+            held[holder] = held.get(holder, 0) + amt
+        split_parts = parts(e)
+        if not split_parts:              # covers nothing: it stays with its holder
+            unplaced += -amt if expense else amt
+            if expense:
+                credit_x[holder] = credit_x.get(holder, zero) + amt
+            keep_x[holder] = keep_x.get(holder, zero) + (-amt if expense else amt)
+            continue
+        for rid, part in split_parts.items():
+            if expense and not run_income.get(rid):
+                pending += part           # held until the run sells
+                continue
+            r = runs.setdefault(rid, {"income": zero, "expenses": zero, "crew": 0})
+            r["expenses" if expense else "income"] += part
+            if expense:
+                credit_x[holder] = credit_x.get(holder, zero) + part
+            signed = -part if expense else part
+            crew = sorted(set((crews or {}).get(rid) or []), key=str)
+            if not crew:
+                unplaced += signed
+                keep_x[holder] = keep_x.get(holder, zero) + signed
+                continue
+            for p in crew:
+                share_x[p] = share_x.get(p, zero) + signed / len(crew)
+    people = set(share_x) | set(keep_x) | set(held) | set(paid)
+    # What each person is owed (share + kept + expenses paid back) is rounded
+    # ONCE; it adds up to everything held, so the balances add up to zero.
+    owed = _round_exact({p: share_x.get(p, zero) + keep_x.get(p, zero) + credit_x.get(p, zero)
+                         for p in people})
+    shares = _round_exact({p: share_x.get(p, zero) for p in people})
+    on_runs: dict = {}
+    for rid, crew in (crews or {}).items():
+        if run_income.get(rid):
+            for p in set(crew):
+                on_runs[p] = on_runs.get(p, 0) + 1
+    rows = {}
+    for p in sorted(people, key=str):
+        rows[p] = {"share": shares.get(p, 0), "kept": round(keep_x.get(p, zero)),
+                   "held": held.get(p, 0), "paid": paid.get(p, 0),
+                   "paid_back": round(credit_x.get(p, zero)), "owed": owed.get(p, 0),
+                   "balance": held.get(p, 0) - owed.get(p, 0), "runs": on_runs.get(p, 0)}
+    income = sum(held.values())
+    expenses = sum(paid.values())
+    return {"rows": rows,
+            "runs": {rid: {"income": round(r["income"]), "expenses": round(r["expenses"]),
+                           "pot": round(r["income"] - r["expenses"]), "crew": r["crew"]}
+                     for rid, r in runs.items()},
+            "unplaced": round(unplaced), "held_expenses": round(pending),
+            "totals": {"income": income, "expenses": expenses, "pot": income - expenses}}
+
+
 # --- fleet roster / squad organizer (#20) ----------------------------------
 # The plan (groups + assignments) is a layer over the signups. These pure helpers
 # turn the three stored lists (groups, assignments, going-signups) into the board

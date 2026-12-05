@@ -1,6 +1,6 @@
 # Repeat runs: a light profit tracker on top of Ops — design (open questions)
 
-Status: 🚧 **slice 1 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
+Status: 🚧 **slices 1–2 built 2026-12-05** (§8; as-built model in §6.1) · 📐 design 2026-11-14 · **org answered 2026-11-25** (§9; re-cut below):
 equal split, no leadership cut, org members only, loot sold after the run,
 payouts both during and at the end. A short round 2 of questions is in §9.1.
 Backlog #51. Builds on [event-operations.md](event-operations.md) (Ops); read
@@ -480,6 +480,33 @@ Leaner than the sketch above, with the same behaviour:
 - Self check-in (§4.2, pending R6) is not built: only the leader, a deputy
   or an admin taps.
 
+Slice 2 (sales + the payment list):
+
+- **No `op_transfers.session_id`.** Sales, expenses and payments sit on the
+  session's own op row (`op_ledger.op_id` / `op_transfers.op_id` = the
+  session), so the Ops payment engine is reused as is (`_op_payments`,
+  `_mark_transfer`). `op_ledger` gains `covers` (JSON {run id: weight}; even =
+  all 1, an uneven split stores the typed aUEC) and `closes` ("this sells
+  everything from these runs").
+- **Run state is derived**, never stored: sold (a live sale on it says it
+  sells everything) · part sold · unsold · no take. Voiding a sale reverts it.
+  No take is refused on a run with money on it, and a sale can't cover a run
+  that's still going, marked No take, or has nobody with a share.
+- **Every live sale counts toward the payment list, part sold or not.** It's
+  aUEC already in someone's wallet, so paying it out during the session is
+  exact; "Pay now covers sold runs only" (§4.5) was about *estimates* for
+  unsold runs, which is the cash-out of slice 5.
+- **An expense on a run that hasn't sold is held** until that run has a sale:
+  nobody is charged for fuel before there's cargo money, and whoever paid it
+  is paid back once the run sells (found in the browser pass: fuel over an
+  unsold run made the crew "owe" money). A run that sells for less than its
+  expenses still shows the loss.
+- `nav_core.session_split` divides each entry across runs by weight, then
+  equally among each run's crew, and rounds what each person is owed ONCE
+  (largest remainder), so balances always add up to zero.
+- Leader's own share: nothing special was needed. Whoever holds a sale keeps
+  their own share and the plan only sends the rest.
+
 ## 7. Settled calls this design inherits (don't undo)
 
 - Received counts; Sent alone never closes a payment.
@@ -494,7 +521,7 @@ Leaner than the sketch above, with the same behaviour:
    Repeat runs choice (§4.1.1), sessions, members, stints, tap on/off with
    undo, "Earlier…" back-dating, bounce merge, Run done, No take, `run_crew` equal
    shares + tests.
-2. **Sales + the session payment list.** Record a sale / expense across runs
+2. ✅ **Sales + the session payment list** (built 2026-12-05). Record a sale / expense across runs
    (even division, optional uneven), sold / part sold state, the one live
    payment list (owed − paid), Pay now for sold runs, leader's own share
    auto-settled, session page with the per-person rollup. This is the core

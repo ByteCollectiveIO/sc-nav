@@ -11334,8 +11334,12 @@ def _op_log_text(e: dict) -> str:
         return f"removed the contract “{p.get('name')}”"
     if k == "ledger_add":
         what = "bonus" if p.get("bonus") else p.get("kind")
+        if p.get("runs") and what == "income":
+            what = "sale"                       # a repeat-runs session's income (#51)
         verb = "paid by" if p.get("kind") == "expense" else "held by"
-        return (f"logged {_auec(p.get('amount'))} {what} {verb} {p.get('name')}"
+        runs = (" for run" + ("s " if len(p["runs"]) > 1 else " ")
+                + ", ".join(f"#{n}" for n in p["runs"])) if p.get("runs") else ""
+        return (f"logged {_auec(p.get('amount'))} {what} {verb} {p.get('name')}{runs}"
                 + (f" — {p['note']}" if p.get("note") else ""))
     if k == "ledger_void":
         return f"voided {_auec(p.get('amount'))} {p.get('kind')} ({p.get('name')})"
@@ -11490,10 +11494,7 @@ def _op_summary(op: dict, user: dict, roster: list[dict] | None = None) -> dict:
             "is_mine": bool(mine) or op["organizer_id"] == user["id"]
                        or user["id"] in (op.get("deputies") or []),
             # Transfers waiting on ME (send or confirm) — the Ops tile's nag.
-            # A repeat-runs session has no op money yet (#51 slice 2).
-            "my_todo": (_op_money(op, roster, user)["my_todo"]
-                        if mine and op["phase"] in ("settle", "closed")
-                        and op.get("kind") != "session" else 0),
+            "my_todo": _op_my_todo(op, roster, user, mine),
             "session": _session_summary(op) if op.get("kind") == "session" else None}
 
 
@@ -11583,21 +11584,16 @@ def _op_debrief_header(op: dict) -> dict:
     }
 
 
-def _op_money(op: dict, roster: list[dict], user: dict) -> dict:
-    """Rules, contracts, ledger, split and transfers for the op page (§4/§6).
-    Only a payment someone has MARKED (sent / received / disputed) is stored
-    and fixed; everything else is planned fresh from what's still owed after
-    those. So a change never reshuffles a payment already made, and never
-    leaves stale planned ones behind to be "corrected" with round trips."""
-    rules = nav_core.normalize_op_rules(op.get("rules"), base=org_default_op_rules())
+def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tuple:
+    """The payment list for any money split (an op's, or a repeat-runs
+    session's — one list per session, #51): payments someone MARKED are stored
+    and fixed; the rest are planned fresh from what's still owed after them.
+    `balances` = {roster_id: + sends / − receives}. Returns (views, my_todo)."""
     names = {r["id"]: _op_row_name(r) for r in roster}
     me = next((r["id"] for r in roster if r.get("discord_id") == user["id"]), None)
     is_guest = {r["id"]: not r.get("discord_id") for r in roster}
     by_did = {r["id"]: r.get("discord_id") for r in roster}
     manage = _op_can_manage(op, user)
-    ledger = db.list_op_ledger(op["id"])
-    split = nav_core.derive_op_split(roster, ledger, rules)
-    balances = {row["roster_id"]: row["balance"] for row in split["rows"]}
     committed = db.list_op_transfers(op["id"])
     residual = nav_core.op_residual_balances(balances, committed)
     planned = nav_core.plan_op_transfers(residual, order=[r["id"] for r in roster])
@@ -11639,6 +11635,23 @@ def _op_money(op: dict, roster: list[dict], user: dict) -> dict:
     todo = sum(1 for t in tx if (t["mine_to_send"] and not t["received_at"]
                                  and (not t["sent_at"] or t["disputed_at"]))
                or (t["mine_to_receive"] and not t["received_at"]))
+    return tx, todo
+
+
+def _op_money(op: dict, roster: list[dict], user: dict) -> dict:
+    """Rules, contracts, ledger, split and transfers for the op page (§4/§6).
+    Only a payment someone has MARKED (sent / received / disputed) is stored
+    and fixed; everything else is planned fresh from what's still owed after
+    those. So a change never reshuffles a payment already made, and never
+    leaves stale planned ones behind to be "corrected" with round trips."""
+    rules = nav_core.normalize_op_rules(op.get("rules"), base=org_default_op_rules())
+    names = {r["id"]: _op_row_name(r) for r in roster}
+    me = next((r["id"] for r in roster if r.get("discord_id") == user["id"]), None)
+    manage = _op_can_manage(op, user)
+    ledger = db.list_op_ledger(op["id"])
+    split = nav_core.derive_op_split(roster, ledger, rules)
+    balances = {row["roster_id"]: row["balance"] for row in split["rows"]}
+    tx, todo = _op_payments(op, roster, balances, user)
     contracts = db.list_op_contracts(op["id"])
     for c in contracts:
         c["i_have"] = me in c["ticks"] if me else False
@@ -12435,10 +12448,17 @@ async def mark_op_transfer(op_id: int, body: OpTransferMarkIn,
     THAT payment; the rest keep re-planning around it. Works after Close too:
     the record can close with payments still outstanding."""
     op = _require_op(op_id)
+    roster = db.list_op_roster(op_id)
+    await _mark_transfer(op_id, body, user, _op_money(op, roster, user)["transfers"])
+    return _op_view(db.get_op(op_id), user)
+
+
+async def _mark_transfer(op_id: int, body: OpTransferMarkIn, user: dict,
+                         transfers: list[dict]) -> None:
+    """Mark one payment of a payment list (`transfers` from _op_payments)."""
     if body.action not in ("sent", "received", "dispute"):
         raise HTTPException(status_code=400, detail="unknown action")
-    roster = db.list_op_roster(op_id)
-    money = _op_money(op, roster, user)
+    money = {"transfers": transfers}
     if body.tid is not None:
         t = next((x for x in money["transfers"] if x["stored"] and x["id"] == body.tid), None)
     else:
@@ -12471,7 +12491,6 @@ async def mark_op_transfer(op_id: int, body: OpTransferMarkIn,
              **({"arrived": body.arrived} if body.action == "dispute" and body.arrived is not None else {})},
             (body.note or "").strip() or None)
     await _op_changed(op_id)
-    return _op_view(db.get_op(op_id), user)
 
 
 # --- op loot (docs/event-operations.md §7, ops slice 4) ---------------------
@@ -12928,6 +12947,20 @@ def _hhmm(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%H:%M UTC")
 
 
+def _op_my_todo(op: dict, roster: list[dict], user: dict, mine) -> int:
+    """Payments waiting on me (send or confirm) — the Ops tile's nag. A
+    repeat-runs session pays during the session too, so it counts while live."""
+    if not mine:
+        return 0
+    if op.get("kind") == "session":
+        names = {r["id"]: _op_row_name(r) for r in roster}
+        runs = _session_runs(op["id"], time.time(), names)
+        return _session_money(op, roster, runs, user)["my_todo"]
+    if op["phase"] in ("settle", "closed"):
+        return _op_money(op, roster, user)["my_todo"]
+    return 0
+
+
 def _session_summary(op: dict) -> dict:
     """The list card's line for a session: who's on now, how many runs."""
     stints = db.list_op_stints(op["id"])
@@ -12953,6 +12986,14 @@ def _create_session(body: OpCreateIn, user: dict) -> dict:
                   "created_at": at})
     _op_log(sid, user, "created", {"session": True})
     return _session_view(db.get_op(sid), user)
+
+
+def _session_start(op: dict, now: float) -> float:
+    """The earliest time a tap may stand for. The stored ISO start is rounded
+    to the microsecond, so it can sit a hair after the instant the session was
+    created; 1 ms of slack keeps a tap at that instant from being refused."""
+    start = _epoch(op.get("started_at"))
+    return (start - 0.001) if start is not None else now
 
 
 def _require_session_op(op_id: int, user: dict, manage: bool = True) -> dict:
@@ -12993,6 +13034,78 @@ def _tap_error(plan: dict) -> HTTPException:
     return HTTPException(status_code=409, detail=msg)
 
 
+def _session_runs(sid: int, now: float, names: dict, stints: list[dict] | None = None) -> list:
+    """The session's runs, oldest first, each with the crew derived from the
+    stints (nav_core.run_crew). The current run is counted up to `now`."""
+    if stints is None:
+        stints = db.list_op_stints(sid)
+    flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
+            for x in stints]
+    runs = []
+    for n, run in enumerate(db.list_session_runs(sid), start=1):
+        start = _epoch(run.get("started_at")) or now
+        end = _epoch(run.get("ended_at"))
+        rows = nav_core.run_crew(flat, start, end if end is not None else now)
+        runs.append({
+            "id": run["id"], "n": n, "current": run["phase"] == "live",
+            "started_at": start, "ended_at": end,
+            "sold_at": run.get("sold_at"), "no_take": bool(run.get("sold_at")),
+            "shares": sum(c["share"] for c in rows),
+            "crew": [{**c, "name": names.get(c["person_id"], "?")} for c in rows]})
+    return runs
+
+
+def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -> dict:
+    """Sales, expenses and the ONE payment list of a session (§4.3/§4.5, #51
+    slice 2). Every live sale counts, whether or not its runs are fully sold:
+    it's real aUEC in someone's wallet, so paying it out during the session is
+    exact. Run state is derived from the sales, so voiding one reverts it:
+    sold (a sale said it sells everything) · part sold · unsold · no take."""
+    sid = op["id"]
+    names = {r["id"]: _op_row_name(r) for r in roster}
+    manage = _op_can_manage(op, user)
+    me = next((r["id"] for r in roster if r.get("discord_id") == user["id"]), None)
+    ledger = db.list_op_ledger(sid)
+    live = [e for e in ledger if not e.get("voided_at")]
+    by_n = {r["id"]: r["n"] for r in runs}
+    crews = {r["id"]: [c["person_id"] for c in r["crew"] if c["share"]]
+             for r in runs if not r["current"]}
+    split = nav_core.session_split(crews, [
+        {"id": e["id"], "kind": e["kind"], "amount": e["amount"], "holder": e["roster_id"],
+         "covers": e.get("covers") or {}} for e in live])
+    for r in runs:
+        cov = [e for e in live if r["id"] in (e.get("covers") or {}) and e["kind"] == "income"]
+        r["state"] = ("going" if r["current"] else "no_take" if r["no_take"]
+                      else "sold" if any(e["closes"] for e in cov)
+                      else "part_sold" if cov else "unsold")
+        r["pot"] = split["runs"].get(r["id"], {}).get("pot", 0)
+        r["income"] = split["runs"].get(r["id"], {}).get("income", 0)
+    balances = {p: row["balance"] for p, row in split["rows"].items()}
+    tx, todo = _op_payments(op, roster, balances, user)
+    left = nav_core.op_residual_balances(balances, db.list_op_transfers(sid))
+    people = [{"roster_id": p, "name": names.get(p, "?"), **row,
+               "left": left.get(p, 0), "is_me": p == me}
+              for p, row in split["rows"].items()]
+    people.sort(key=lambda x: (-x["share"], x["name"].casefold()))
+    sales = [{"id": e["id"], "kind": e["kind"], "amount": e["amount"],
+              "roster_id": e["roster_id"], "name": names.get(e["roster_id"], "?"),
+              "runs": sorted(by_n.get(k, 0) for k in (e.get("covers") or {})),
+              "uneven": len(set((e.get("covers") or {}).values())) > 1,
+              "parts": {str(by_n.get(k, 0)): v for k, v in (e.get("covers") or {}).items()},
+              "closes": e["closes"], "category": e.get("category"), "note": e.get("note"),
+              "entered_by_name": _resolve_member_name(e["entered_by"], None),
+              "created_at": e["created_at"], "voided_at": e.get("voided_at"),
+              "void_reason": e.get("void_reason"),
+              "can_void": not e.get("voided_at") and op["phase"] != "closed"
+                          and (manage or e.get("entered_by") == user["id"])}
+             for e in ledger]
+    return {"totals": split["totals"], "unplaced": split["unplaced"],
+            "held_expenses": split["held_expenses"], "people": people,
+            "sales": sales, "transfers": tx, "my_todo": todo, "my_roster_id": me,
+            "can_record": manage and op["phase"] != "closed",
+            "categories": list(_OP_EXPENSE_CATEGORIES)}
+
+
 def _session_view(op: dict, user: dict) -> dict:
     """The crew board (§4.1): who's ON / OFF now, the runs with their derived
     crew, and the log. `now` is the server clock, so the page's run timer and
@@ -13015,19 +13128,8 @@ def _session_view(op: dict, user: dict) -> dict:
                      "since": (open_["in_at"] if open_ else (last or {}).get("out_at")),
                      "stint_id": (open_ or last or {}).get("id"),
                      "is_me": r.get("discord_id") == user["id"]})
-    flat = [{"person_id": x["roster_id"], "in_at": x["in_at"], "out_at": x["out_at"]}
-            for x in stints]
-    runs = []
-    for n, run in enumerate(db.list_session_runs(sid), start=1):
-        start = _epoch(run.get("started_at")) or now
-        end = _epoch(run.get("ended_at"))
-        rows = nav_core.run_crew(flat, start, end if end is not None else now)
-        runs.append({
-            "id": run["id"], "n": n, "current": run["phase"] == "live",
-            "started_at": start, "ended_at": end,
-            "sold_at": run.get("sold_at"), "no_take": bool(run.get("sold_at")),
-            "shares": sum(c["share"] for c in rows),
-            "crew": [{**c, "name": names.get(c["person_id"], "?")} for c in rows]})
+    runs = _session_runs(sid, now, names, stints)
+    money = _session_money(op, roster, runs, user)
     view = {
         "id": sid, "kind": "session", "name": op["name"], "phase": op["phase"],
         "organizer_id": op["organizer_id"],
@@ -13036,7 +13138,7 @@ def _session_view(op: dict, user: dict) -> dict:
         "now": now, "can_manage": _op_can_manage(op, user),
         "min_share_s": nav_core.RUN_MIN_S, "bounce_s": nav_core.RUN_BOUNCE_S,
         "fresh_s": _SESSION_FRESH_S,
-        "crew": crew, "runs": runs,
+        "crew": crew, "runs": runs, "money": money, "my_todo": money["my_todo"],
         "can_discard": (_op_can_manage(op, user) and op["phase"] == "live"
                         and len(runs) == 1),
         "log": [{"id": e["id"], "at": e["created_at"], "kind": e["kind"],
@@ -13076,7 +13178,7 @@ async def session_tap(op_id: int, body: SessionTapIn, user: dict = Depends(requi
             raise HTTPException(status_code=404, detail="not in this session")
     mine = [x for x in db.list_op_stints(op_id) if x["roster_id"] == row["id"]]
     plan = nav_core.plan_stint_tap(mine, body.action, at, now,
-                                   _epoch(op.get("started_at")) or now)
+                                   _session_start(op, now))
     if "error" in plan:
         if added:
             db.delete_op_roster(added)
@@ -13151,7 +13253,7 @@ async def session_retime(op_id: int, body: SessionRetimeIn,
     st = _fresh_stint(op_id, body.stint_id, now)
     mine = [x for x in db.list_op_stints(op_id) if x["roster_id"] == st["roster_id"]]
     plan = nav_core.plan_stint_retime(mine, st["id"], body.edge, body.at, now,
-                                      _epoch(op.get("started_at")) or now)
+                                      _session_start(op, now))
     if "error" in plan:
         raise _tap_error(plan)
     db.set_op_stint_edge(st["id"], body.edge, plan["at"], None, now)
@@ -13203,6 +13305,10 @@ async def session_no_take(op_id: int, run_id: int, body: SessionNoTakeIn,
     run = runs[n - 1]
     if run["phase"] == "live":
         raise HTTPException(status_code=409, detail="tap Run done first")
+    if not body.undo and any(run_id in (e.get("covers") or {})
+                             for e in db.list_op_ledger(op_id) if not e.get("voided_at")):
+        raise HTTPException(status_code=409,
+                            detail="this run has money recorded on it — void that first")
     if bool(run.get("sold_at")) != body.undo:
         return _session_view(op, user)                  # already that way
     at = _now_iso()
@@ -13254,6 +13360,107 @@ async def session_discard(op_id: int, user: dict = Depends(require_session)):
     db.delete_op(op_id)
     await _op_changed(op_id)
     return {"ok": True}
+
+
+class SessionSaleIn(BaseModel):
+    """A sale (income) or an expense on the session (§4.3). `runs` = the runs
+    it covers; `parts` = an uneven division in aUEC per run (must cover the
+    same runs and add up to `amount`); omitted = divided evenly. `closes` =
+    this sells everything from those runs (sales only)."""
+    kind: str = Field(pattern="^(income|expense)$")
+    amount: int = Field(ge=1, le=100_000_000_000)
+    roster_id: int
+    runs: list[int] = Field(min_length=1, max_length=_SESSION_MAX_RUNS)
+    parts: dict[int, int] | None = None
+    closes: bool = True
+    category: str | None = Field(default=None, max_length=16)
+    note: str = Field(default="", max_length=200)
+
+
+@app.post("/api/ops/{op_id}/session/sales")
+async def session_add_sale(op_id: int, body: SessionSaleIn,
+                           user: dict = Depends(require_session)):
+    """Record a sale or an expense across finished runs (organizer, deputy or
+    admin, §5). Any crew member can hold a sale (the cargo may be spread over
+    several ships); whoever holds it sends the shares on."""
+    op = _require_session_op(op_id, user)
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="this session is closed")
+    row = _roster_row_of(op_id, body.roster_id)
+    names = {r["id"]: _op_row_name(r) for r in db.list_op_roster(op_id)}
+    derived = {r["id"]: r for r in _session_runs(op_id, time.time(), names)}
+    ids = list(dict.fromkeys(body.runs))
+    for rid in ids:
+        r = derived.get(rid)
+        if r is None:
+            raise HTTPException(status_code=400, detail="pick runs from this session")
+        if r["current"]:
+            raise HTTPException(status_code=409, detail=f"run #{r['n']} is still going — tap Run done first")
+        if r["no_take"]:
+            raise HTTPException(status_code=409, detail=f"run #{r['n']} is marked No take")
+        if not r["shares"]:
+            raise HTTPException(status_code=409, detail=f"nobody has a share of run #{r['n']}")
+    if body.parts is not None:
+        if set(body.parts) != set(ids) or any(v <= 0 for v in body.parts.values()):
+            raise HTTPException(status_code=400, detail="give an amount for each run you picked")
+        if sum(body.parts.values()) != body.amount:
+            raise HTTPException(status_code=400,
+                                detail="the amounts per run must add up to the total")
+        covers = {rid: int(body.parts[rid]) for rid in ids}
+    else:
+        covers = {rid: 1 for rid in ids}
+    cat = None
+    if body.kind == "expense":
+        cat = body.category if body.category in _OP_EXPENSE_CATEGORIES else "other"
+    db.add_op_ledger(op_id, {"kind": body.kind, "amount": body.amount,
+                             "roster_id": body.roster_id, "category": cat,
+                             "note": body.note.strip() or None, "entered_by": user["id"],
+                             "created_at": _now_iso(), "covers": covers,
+                             "closes": body.kind == "income" and body.closes})
+    _op_log(op_id, user, "ledger_add",
+            {"kind": body.kind, "amount": body.amount, "name": _op_row_name(row),
+             "note": body.note.strip() or None,
+             "runs": sorted(derived[r]["n"] for r in ids)})
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.post("/api/ops/{op_id}/session/sales/{lid}/void")
+async def session_void_sale(op_id: int, lid: int, body: OpVoidIn,
+                            user: dict = Depends(require_session)):
+    """Void a sale or expense. It stays on the record, struck through; the
+    runs it covered go back to unsold and the payment list re-plans."""
+    op = _require_op(op_id, _SESSION_KINDS)
+    e = db.get_op_ledger_entry(lid)
+    if e is None or e["op_id"] != op_id:
+        raise HTTPException(status_code=404, detail="unknown entry")
+    if not _op_can_manage(op, user) and e.get("entered_by") != user["id"]:
+        raise HTTPException(status_code=403, detail="only whoever recorded it or a manager can void it")
+    if op["phase"] == "closed":
+        raise HTTPException(status_code=409, detail="this session is closed")
+    reason = (body.reason or "").strip() or None
+    if not db.void_op_ledger(lid, user["id"], reason, _now_iso()):
+        raise HTTPException(status_code=409, detail="already voided")
+    row = db.get_op_roster_row(e["roster_id"]) or {}
+    _op_log(op_id, user, "ledger_void",
+            {"kind": e["kind"], "amount": e["amount"], "name": _op_row_name(row) if row else "?"},
+            reason)
+    await _op_changed(op_id)
+    return _session_view(db.get_op(op_id), user)
+
+
+@app.post("/api/ops/{op_id}/session/transfers/mark")
+async def session_mark_transfer(op_id: int, body: OpTransferMarkIn,
+                                user: dict = Depends(require_session)):
+    """Mark a payment on the session's one payment list: sent (the payer or a
+    manager), received or disputed (the recipient). Works during the session
+    and after it ends — the org pays both ways (§4.5)."""
+    op = _require_op(op_id, _SESSION_KINDS)
+    roster = db.list_op_roster(op_id)
+    names = {r["id"]: _op_row_name(r) for r in roster}
+    runs = _session_runs(op_id, time.time(), names)
+    await _mark_transfer(op_id, body, user, _session_money(op, roster, runs, user)["transfers"])
+    return _session_view(db.get_op(op_id), user)
 
 
 # --- org inventory & goals (shared item catalog) ---------------------------

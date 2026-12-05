@@ -2457,11 +2457,10 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/ops/{a}").status_code, 200)   # everyone reads
 
 
-class RepeatRunsApiTests(unittest.TestCase):
-    """docs/mission-profit-tracker.md (#51 slice 1): "Start an op" → Repeat
-    runs, the crew board's on/off taps (undo, "Earlier…", bounce merge), Run
-    done, No take, ending and discarding a session. The clock is faked so the
-    2-minute share floor and the bounce window are exact."""
+class _RepeatRunsHarness(unittest.TestCase):
+    """Shared setup for the repeat-runs tests (#51): a temp DB, four org
+    members, the leader signed in, and a faked clock so the 2-minute share
+    floor and the bounce window are exact."""
 
     @classmethod
     def setUpClass(cls):
@@ -2507,6 +2506,12 @@ class RepeatRunsApiTests(unittest.TestCase):
 
     def _person(self, view, name):
         return next(c for c in view["crew"] if c["name"] == name)
+
+
+class RepeatRunsApiTests(_RepeatRunsHarness):
+    """docs/mission-profit-tracker.md (#51 slice 1): "Start an op" → Repeat
+    runs, the crew board's on/off taps (undo, "Earlier…", bounce merge), Run
+    done, No take, ending and discarding a session."""
 
     def test_start_an_op_repeat_runs_opens_a_live_session(self):
         v = self._start()
@@ -2663,6 +2668,139 @@ class RepeatRunsApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/ops/{s2}").status_code, 404)
         self.assertEqual(db.list_session_runs(s2), [])
         self.assertEqual(db.list_op_stints(s2), [])
+
+
+class RepeatRunsMoneyApiTests(_RepeatRunsHarness):
+    """docs/mission-profit-tracker.md §4.3/§4.5 (#51 slice 2): sales and
+    expenses across runs, the session's one payment list, voids."""
+
+    def _two_runs(self):
+        """Kestrel (leader) on both runs, Vex on both, Rook on run 2 only."""
+        v = self._start()
+        sid = v["id"]
+        self.now += 60
+        self._tap(sid, "on", discord_id="2")
+        self.now += 900
+        self.client.post(f"/api/ops/{sid}/session/run-done")
+        self._tap(sid, "on", discord_id="3")
+        self.now += 900
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        r1, r2 = v["runs"][0]["id"], v["runs"][1]["id"]
+        crew = {c["name"]: c["roster_id"] for c in v["crew"]}
+        return sid, r1, r2, crew
+
+    def _sale(self, sid, code=200, **kw):
+        r = self.client.post(f"/api/ops/{sid}/session/sales", json=kw)
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def _people(self, v):
+        return {p["name"]: p for p in v["money"]["people"]}
+
+    def _planned(self, v):
+        return sorted((t["from_name"], t["to_name"], t["amount"])
+                      for t in v["money"]["transfers"] if not t["stored"])
+
+    def test_one_sale_across_two_runs_then_one_payment_list(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self._sale(sid, kind="income", amount=900, roster_id=crew["Kestrel"], runs=[r1, r2])
+        # 450 per run: run 1 ÷ 2, run 2 ÷ 3.
+        ppl = self._people(v)
+        self.assertEqual({k: p["share"] for k, p in ppl.items()},
+                         {"Kestrel": 375, "Vex": 375, "Rook": 150})
+        self.assertEqual([r["state"] for r in v["runs"]], ["sold", "sold", "going"])
+        self.assertEqual(v["runs"][0]["pot"], 450)
+        # The leader holds it, keeps their own share, and sends the rest.
+        self.assertEqual(self._planned(v), [("Kestrel", "Rook", 150), ("Kestrel", "Vex", 375)])
+        self.assertEqual(v["my_todo"], 2)
+        self.assertIn("logged 900 aUEC sale held by Kestrel for runs #1, #2",
+                      [e["text"] for e in v["log"]])
+        # Pay Vex during the session: sent by the leader, confirmed by Vex.
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark", json={
+            "action": "sent", "from_roster": crew["Kestrel"], "to_roster": crew["Vex"], "amount": 375})
+        self.assertEqual(r.status_code, 200, r.text)
+        tid = next(t["id"] for t in r.json()["money"]["transfers"] if t["stored"])
+        self._as("2")
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"action": "received", "tid": tid})
+        self.assertEqual(r.status_code, 200, r.text)
+        self._as("1")
+        # A later sale only adds what's new: Vex isn't paid the 375 twice.
+        v = self._sale(sid, kind="income", amount=300, roster_id=crew["Kestrel"], runs=[r2])
+        self.assertEqual(self._planned(v), [("Kestrel", "Rook", 250), ("Kestrel", "Vex", 100)])
+        self.assertEqual(self._people(v)["Vex"]["left"], -100)
+
+    def test_part_sold_uneven_and_expenses(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self._sale(sid, kind="income", amount=1000, roster_id=crew["Vex"], runs=[r1, r2],
+                       parts={str(r1): 600, str(r2): 400}, closes=False)
+        self.assertEqual([r["state"] for r in v["runs"][:2]], ["part_sold", "part_sold"])
+        self.assertEqual((v["runs"][0]["pot"], v["runs"][1]["pot"]), (600, 400))
+        self._sale(sid, code=400, kind="income", amount=1000, roster_id=crew["Vex"],
+                   runs=[r1, r2], parts={str(r1): 600, str(r2): 300})
+        # Fuel Rook paid on run 2 comes off before the split and is paid back.
+        v = self._sale(sid, kind="expense", amount=300, roster_id=crew["Rook"], runs=[r2],
+                       category="fuel")
+        ppl = self._people(v)
+        self.assertEqual(ppl["Rook"]["paid"], 300)
+        self.assertEqual(ppl["Rook"]["share"], 33)            # (400 − 300) ÷ 3, rounded once
+        self.assertEqual(sum(p["share"] for p in ppl.values()), 700)
+        self.assertEqual(sum(p["balance"] for p in ppl.values()), 0)
+
+    def test_void_reverts_runs_and_replans_with_a_correction(self):
+        sid, r1, r2, crew = self._two_runs()
+        v = self._sale(sid, kind="income", amount=900, roster_id=crew["Kestrel"], runs=[r1, r2])
+        lid = v["money"]["sales"][0]["id"]
+        self.client.post(f"/api/ops/{sid}/session/transfers/mark", json={
+            "action": "sent", "from_roster": crew["Kestrel"], "to_roster": crew["Rook"], "amount": 150})
+        r = self.client.post(f"/api/ops/{sid}/session/sales/{lid}/void", json={"reason": "typo"})
+        self.assertEqual(r.status_code, 200, r.text)
+        v = r.json()
+        self.assertEqual([r["state"] for r in v["runs"][:2]], ["unsold", "unsold"])
+        self.assertTrue(v["money"]["sales"][0]["voided_at"])
+        # The 150 already sent stays on the record; Rook hands it back.
+        self.assertEqual(self._planned(v), [("Rook", "Kestrel", 150)])
+        self.assertTrue(next(t for t in v["money"]["transfers"] if not t["stored"])["correction"])
+
+    def test_sales_are_guarded(self):
+        sid, r1, r2, crew = self._two_runs()
+        cur = self.client.get(f"/api/ops/{sid}").json()["runs"][2]["id"]
+        self._sale(sid, code=409, kind="income", amount=10, roster_id=crew["Vex"], runs=[cur])
+        self.client.post(f"/api/ops/{sid}/session/runs/{r1}/no-take", json={})
+        self._sale(sid, code=409, kind="income", amount=10, roster_id=crew["Vex"], runs=[r1])
+        self._sale(sid, kind="income", amount=10, roster_id=crew["Vex"], runs=[r2])
+        r = self.client.post(f"/api/ops/{sid}/session/runs/{r2}/no-take", json={})
+        self.assertEqual(r.status_code, 409)                       # money on it
+        # The generic op ledger still refuses a session.
+        r = self.client.post(f"/api/ops/{sid}/ledger",
+                             json={"kind": "income", "amount": 5, "roster_id": crew["Vex"]})
+        self.assertEqual(r.status_code, 409)
+        self._as("2")
+        self._sale(sid, code=403, kind="income", amount=10, roster_id=crew["Vex"], runs=[r2])
+        # Vex holds the 10 and owes Rook a share: Vex can mark it sent, but
+        # only Rook can confirm it arrived.
+        to_rook = {"from_roster": crew["Vex"], "to_roster": crew["Rook"]}
+        v = self.client.get(f"/api/ops/{sid}").json()
+        amt = next(t["amount"] for t in v["money"]["transfers"]
+                   if t["from_roster"] == crew["Vex"] and t["to_roster"] == crew["Rook"])
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"action": "received", "amount": amt, **to_rook})
+        self.assertEqual(r.status_code, 403)
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"action": "sent", "amount": amt, **to_rook})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_ops_home_nags_the_leader_while_the_session_runs(self):
+        sid, r1, r2, crew = self._two_runs()
+        self._sale(sid, kind="income", amount=900, roster_id=crew["Kestrel"], runs=[r1, r2])
+        card = next(o for o in self.client.get("/api/ops?scope=active").json()["ops"]
+                    if o["id"] == sid)
+        self.assertEqual(card["my_todo"], 2)
+        # Vex is owed, so it's waiting on Vex too (to confirm, once sent).
+        self._as("2")
+        card = next(o for o in self.client.get("/api/ops?scope=active").json()["ops"]
+                    if o["id"] == sid)
+        self.assertEqual(card["my_todo"], 1)
 
 
 class OpMoneyApiTests(unittest.TestCase):

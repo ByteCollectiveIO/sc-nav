@@ -63,8 +63,19 @@ and click `Start`. You're on, and run 1 is going.
 - **Runs** lists every run with who was on. Anyone on a run for at least
   2 minutes gets one equal share of it; "joined late" and "left early" are
   labels only. A run that earned nothing (a wipe) gets **No take**.
-- **End session** checks everyone out and ends the current run. Sales and
-  payments for the runs are the next step (not built yet).
+- **Record a sale** when cargo sells: the amount, who holds the money, and
+  the runs the cargo came from (unsold runs are ticked). Leave **This sells
+  everything from these runs** on to mark them sold, or untick it for a part
+  sale. A sale is divided evenly across its runs unless you tick **Split
+  unevenly** and type each run's part. **Record an expense** works the same
+  way: it comes off before the split once its runs sell, and whoever paid it
+  gets it back.
+- **Who gets what** shows each person's earnings across the session and what
+  they still send or get. **Payments** is one list for the whole session:
+  pay anyone at any point with **Mark sent**, and the recipient confirms.
+  Later sales only add what's new. A mistake is voided (✕), never erased.
+- **End session** checks everyone out and ends the current run. Its runs stay
+  on the page to be sold and paid out.
 
 ### Setup — build the roster
 
