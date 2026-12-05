@@ -4009,17 +4009,113 @@ def run_total_reward(run: dict) -> float:
     return 0.0
 
 
+# ---------------------------------------------------------------------------
+# Run clock (cargo run mode). The planner's run time is a NOMINAL model (QT
+# distance at a fixed cruise speed + 30 s per jump + STOP_DWELL_S per stop)
+# that testers report runs about half of real multi-stop time. The clock is how
+# the real time gets measured: the player starts it on undocking, pauses it
+# for anything that isn't the run, and run completion closes it. `clock` on the
+# run blob = {"segments": [[start_iso, end_iso | None], ...]}; an open last
+# segment = running. A completed timed run stores `actual_time_s`, which
+# replaces the estimate in every stat (`run_time_s`). Per-stop `arrived_at`
+# (watcher position) and `done_at` (cursor passed) stamps ride on the stops so
+# the error can later be split into flight vs time at a stop; nothing fits a
+# model from them yet (wait for real runs).
+# ---------------------------------------------------------------------------
+
+def _iso_ts(s) -> float | None:
+    try:
+        return datetime.fromisoformat(s).timestamp() if s else None
+    except (TypeError, ValueError):
+        return None
+
+
+def run_clock_elapsed_s(clock, now_ts: float) -> float:
+    """Seconds the run clock has run: closed segments plus an open one up to
+    `now_ts`. Malformed segments count as zero, never negative."""
+    total = 0.0
+    for seg in (clock or {}).get("segments") or []:
+        if not isinstance(seg, (list, tuple)) or len(seg) != 2:
+            continue
+        a = _iso_ts(seg[0])
+        b = _iso_ts(seg[1]) if seg[1] else now_ts
+        if a is not None and b is not None and b > a:
+            total += b - a
+    return total
+
+
+def run_clock_running(clock) -> bool:
+    segs = (clock or {}).get("segments") or []
+    return bool(segs) and segs[-1][1] is None
+
+
+def run_clock_apply(clock, action: str, now_iso: str) -> dict:
+    """`start` opens a segment (start and resume are the same act), `pause`
+    closes the open one. Idempotent both ways: a double-tap is a no-op."""
+    segs = [list(s) for s in ((clock or {}).get("segments") or [])]
+    running = bool(segs) and segs[-1][1] is None
+    if action == "start" and not running:
+        segs.append([now_iso, None])
+    elif action == "pause" and running:
+        segs[-1][1] = now_iso
+    elif action not in ("start", "pause"):
+        raise ValueError(f"unknown clock action {action!r}")
+    return {"segments": segs}
+
+
+def run_clock_view(clock, now_ts: float) -> dict:
+    return {"running": run_clock_running(clock),
+            "elapsed_s": round(run_clock_elapsed_s(clock, now_ts), 1),
+            "started": bool((clock or {}).get("segments"))}
+
+
+# A clocked time this far under the estimate is a clock started late (at the
+# last stop, say), not a fast run: the model UNDER-estimates. Counting it would
+# skew the median and could post a bogus aUEC/hour org record.
+RUN_CLOCK_MIN_S = 120.0
+RUN_CLOCK_MIN_FRACTION = 0.25
+
+
+def run_clock_counts(clocked_s: float, est_s) -> bool:
+    return clocked_s >= max(RUN_CLOCK_MIN_S, RUN_CLOCK_MIN_FRACTION * float(est_s or 0))
+
+
+def run_time_s(run: dict) -> float:
+    """The time a completed run took: its clocked time when it was timed, else
+    the planner's estimate (all runs before the clock, and untimed ones)."""
+    actual = run.get("actual_time_s")
+    if actual:
+        return float(actual)
+    return float(run.get("total_time_s") or 0)
+
+
+def run_time_ratio(runs):
+    """Median clocked ÷ estimated time over the timed runs, and how many there
+    were — the planner's error as measured, and the seed of any later
+    calibration. Median, because a pilot who forgot to pause is in the sample."""
+    ratios = sorted(float(r["actual_time_s"]) / float(r["total_time_s"])
+                    for r in runs
+                    if r.get("actual_time_s") and r.get("total_time_s"))
+    if not ratios:
+        return None, 0
+    n = len(ratios)
+    med = ratios[n // 2] if n % 2 else (ratios[n // 2 - 1] + ratios[n // 2]) / 2
+    return round(med, 2), n
+
+
 def derive_run_stats(runs) -> dict:
     """Headline hauling analytics over a member's completed runs: totals plus the
     overall aUEC/hour (reward ÷ run time). Pure derivation over the stored blobs;
-    runs predating reward/time capture contribute 0 and are simply diluted."""
+    runs predating reward/time capture contribute 0 and are simply diluted. Run
+    time is the clocked time where a run was timed (`run_time_s`)."""
     total_reward = total_scu = total_dist = total_time = 0.0
     for run in runs:
         total_reward += run_total_reward(run)
         total_scu += packages_scu(run_packages(run))
         total_dist += float(run.get("total_distance_m") or 0)
-        total_time += float(run.get("total_time_s") or 0)
+        total_time += run_time_s(run)
     per_hr = (total_reward / (total_time / 3600.0)) if total_time > 0 else None
+    ratio, timed = run_time_ratio(runs)
     return {
         "num_runs": len(runs),
         "total_reward": round(total_reward, 2),
@@ -4027,13 +4123,15 @@ def derive_run_stats(runs) -> dict:
         "total_distance_m": round(total_dist, 2),
         "total_time_s": round(total_time, 2),
         "auec_per_hour": round(per_hr, 2) if per_hr is not None else None,
+        "timed_runs": timed,
+        "time_ratio": ratio,
     }
 
 
 def _run_rate(run: dict):
     """A run's aUEC/hour, or None when it lacks a positive reward+time to derive one."""
     reward = run_total_reward(run)
-    t = float(run.get("total_time_s") or 0)
+    t = run_time_s(run)
     return (reward / (t / 3600.0)) if (reward > 0 and t > 0) else None
 
 
