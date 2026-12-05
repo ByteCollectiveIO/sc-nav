@@ -51,7 +51,7 @@ goals already stamp `min_q` per line but progress never reads it. Design:
 the marketplace crafted blob on crafted holdings, derived subkind + band, then
 goals gate on it, craft preview reads pledged lots, listings/rollups follow.
 
-### 51. Repeat runs: a light profit tracker on top of Ops 🚧 SLICES 1–4 BUILT (2026-12-05); revision §4.9 DESIGNED 2026-12-05 (loot log during the run, guests, timeline scale, page order) · design 2026-11-14, org answered 2026-11-25
+### 51. Repeat runs: a light profit tracker on top of Ops 🚧 SLICES 1–4 BUILT (2026-12-05); revision §4.9 BUILT 2026-12-05 (loot log during the run + selling from it, guests, timeline scale, page order) · design 2026-11-14, org answered 2026-11-25
 A self-hosting org asked for a separate "Mission Profit Tracker" for a mission
 they repeat several times a day with a changing crew: add/remove players, total
 profit, individual payouts, mark paid, receipts as proof. Ops already does the

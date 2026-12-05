@@ -18865,3 +18865,53 @@ class RepeatRunsLootApiTests(_RepeatRunsHarness):
                                           json={}).status_code, 200)
         # Loot can't go on a No take run either.
         self._loot(sid, 409, item="Gold", qty=1, run_id=r2)
+
+
+class RepeatRunsGuestApiTests(_RepeatRunsHarness):
+    """docs/mission-profit-tracker.md §4.9.2: someone who isn't in the app."""
+
+    def _guest_on(self, sid, name, code=200):
+        r = self.client.post(f"/api/ops/{sid}/session/tap", json={"action": "on", "guest_name": name})
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()["view"] if code == 200 else r.json()
+
+    def test_guest_is_added_flagged_shares_and_is_marked_received_by_a_manager(self):
+        sid = self._start()["id"]
+        self.now += 60
+        v = self._guest_on(sid, "  Dax   Ortega ")
+        dax = next(c for c in v["crew"] if c["name"] == "Dax Ortega")
+        self.assertTrue(dax["guest"] and dax["on"])
+        self.assertFalse(next(c for c in v["crew"] if c["name"] == "Kestrel")["guest"])
+        self.assertIn("added Dax Ortega", " ".join(e["text"] for e in v["log"]))
+        # Same name (any case) = same guest, not a second row.
+        self.now += 300
+        r = self.client.post(f"/api/ops/{sid}/session/tap", json={"action": "off", "roster_id": dax["roster_id"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.now += 300
+        v = self._guest_on(sid, "dax ortega")
+        self.assertEqual(sum(c["name"].casefold() == "dax ortega" for c in v["crew"]), 1)
+        self._guest_on(sid, "   ", 400)
+        self.now += 900
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        k = next(c for c in v["crew"] if c["name"] == "Kestrel")["roster_id"]
+        r = self.client.post(f"/api/ops/{sid}/session/sales",
+                             json={"kind": "income", "amount": 1000, "roster_id": k, "runs": [v["runs"][0]["id"]]})
+        v = r.json()
+        self.assertTrue(next(p for p in v["money"]["people"] if p["name"] == "Dax Ortega")["guest"])
+        tx = next(t for t in v["money"]["transfers"] if t["to_name"] == "Dax Ortega")
+        self.assertTrue(tx["to_guest"] and tx["can_receive"])
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark",
+                             json={"from_roster": tx["from_roster"], "to_roster": tx["to_roster"],
+                                   "amount": tx["amount"], "action": "received"})
+        self.assertEqual(r.status_code, 200, r.text)
+        tx = next(t for t in r.json()["money"]["transfers"] if t["to_name"] == "Dax Ortega")
+        self.assertEqual(tx["received_by_name"], "Kestrel")
+        # The receipt flags the guest and says the receipt was marked for them.
+        embed = app._session_receipt_embed(db.get_op(sid), updated=False)
+        crew = next(f for f in embed["fields"] if f["name"].startswith("Crew"))["value"]
+        self.assertIn("**Dax Ortega** (guest) — 500 aUEC: 500 aUEC marked received", crew)
+
+    def test_only_managers_add_guests(self):
+        sid = self._start()["id"]
+        self._as("2")
+        self._guest_on(sid, "Dax", 403)

@@ -11656,6 +11656,13 @@ def _op_payments(op: dict, roster: list[dict], balances: dict, user: dict) -> tu
              "disputed_at": t.get("disputed_at"), "dispute_note": t.get("dispute_note"),
              "disputed_arrived": t.get("disputed_arrived"),
              "correction": bool(t.get("correction")),
+             "from_guest": is_guest.get(t["from_roster"], False),
+             "to_guest": is_guest.get(t["to_roster"], False),
+             # A guest can't sign in, so a manager marks it received for them
+             # (§4.9.2); the list says who.
+             "received_by_name": (_resolve_member_name(t["received_by"], None)
+                                  if t.get("received_by") and t.get("received_at")
+                                  and t["received_by"] != by_did.get(t["to_roster"]) else None),
              "mine_to_send": t["from_roster"] == me, "mine_to_receive": t["to_roster"] == me}
         v["can_send"] = not v["sent_at"] and not v["received_at"] and can(t, "sent")
         v["can_receive"] = not v["received_at"] and can(t, "received")
@@ -12960,6 +12967,8 @@ class SessionTapIn(BaseModel):
     action: str = Field(pattern="^(on|off)$")
     roster_id: int | None = None
     discord_id: str | None = Field(default=None, max_length=24)
+    # "+ someone new" who isn't in the app (§4.9.2): a guest, by name.
+    guest_name: str | None = Field(default=None, max_length=_GUEST_NAME_MAX)
     at: float | None = Field(default=None, ge=0, le=1e11)
 
 
@@ -13145,7 +13154,8 @@ def _session_money(op: dict, roster: list[dict], runs: list[dict], user: dict) -
     balances = {p: row["balance"] for p, row in split["rows"].items()}
     tx, todo = _op_payments(op, roster, balances, user)
     left = nav_core.op_residual_balances(balances, db.list_op_transfers(sid))
-    people = [{"roster_id": p, "name": names.get(p, "?"), **row,
+    guests = {r["id"] for r in roster if not r.get("discord_id")}
+    people = [{"roster_id": p, "name": names.get(p, "?"), **row, "guest": p in guests,
                "left": left.get(p, 0), "is_me": p == me}
               for p, row in split["rows"].items()]
     people.sort(key=lambda x: (-x["share"], x["name"].casefold()))
@@ -13205,6 +13215,7 @@ def _session_view(op: dict, user: dict) -> dict:
                      "check": bool(open_ and now - max(open_["in_at"], open_["edited_at"])
                                    >= _SESSION_STILL_ON_S),
                      "stint_id": (open_ or last or {}).get("id"),
+                     "guest": not r.get("discord_id"),
                      "is_me": r.get("discord_id") == user["id"]})
     runs = _session_runs(sid, now, names, stints)
     money = _session_money(op, roster, runs, user)
@@ -13254,6 +13265,22 @@ async def session_tap(op_id: int, body: SessionTapIn, user: dict = Depends(requi
             added = db.add_op_roster(op_id, {"discord_id": did, "added_by": user["id"],
                                              "created_at": _iso_at(now)})
             row = db.get_op_roster_row(added)
+    elif body.guest_name is not None:
+        guest = " ".join(body.guest_name.split())
+        if body.action != "on":
+            raise HTTPException(status_code=400, detail="someone new starts on")
+        if not guest:
+            raise HTTPException(status_code=400, detail="give the guest a name")
+        # The same name twice is the same guest (a second Ash would be "Ash 2").
+        row = next((r for r in roster if not r.get("discord_id")
+                    and _guest_fold(r.get("guest_name")) == _guest_fold(guest)), None)
+        if row is None:
+            if len(roster) >= _MAX_OP_ROSTER:
+                raise HTTPException(status_code=400, detail="the crew list is full")
+            added = db.add_op_roster(op_id, {"guest_name": guest, "added_by": user["id"],
+                                             "created_at": _iso_at(now)})
+            row = db.get_op_roster_row(added)
+            _op_log(op_id, user, "roster_add", {"name": guest, "discord_id": None, "guest": True})
     else:
         row = next((r for r in roster if r["id"] == body.roster_id), None)
         if row is None:
@@ -13978,13 +14005,15 @@ def _session_receipt_embed(op: dict, *, updated: bool) -> dict:
         att = sum(t["amount"] for t in inc if t["level"] == "attested")
         sent = sum(t["owed"] for t in inc if t["sent_at"] and not t["level"])
         todo = sum(t["owed"] for t in inc if not t["sent_at"])
-        st = [f"{_auec(conf)} received ✓"] if conf else []
+        st = ([f"{_auec(conf)} marked received" if p.get("guest") else f"{_auec(conf)} received ✓"]
+              if conf else [])
         st += [f"{_auec(att)} paid · screenshot"] if att else []
         st += [f"{_auec(sent)} sent, unconfirmed"] if sent else []
         st += [f"{_auec(todo)} still to send"] if todo else []
         if p["left"] > 0:
             st.append(f"sends {_auec(p['left'])}")
-        line = f"**{_md_plain(p['name'])}** — {_auec(p['share'])}"
+        line = (f"**{_md_plain(p['name'])}**" + (" (guest)" if p.get("guest") else "")
+                + f" — {_auec(p['share'])}")
         lines.append(line + (": " + " · ".join(st) if st else " · settled"))
     open_ = [t for t in m["transfers"] if not t["received_at"]]
     fields = [{"name": "Runs + sales", "value": _clip(" · ".join(bits) + "\n" + money)},

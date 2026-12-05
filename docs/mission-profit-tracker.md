@@ -388,8 +388,9 @@ A line has no price. The value is only known when it sells, and a guessed
 value would end up in someone's payout.
 
 During the run, the current run's card has **Log loot** beside **Run
-done**. The form opens with the item box focused and remembers the last
-item and holder, so logging the same cargo again takes one number. A line
+done**. The form remembers the last item and holder. It opens on the item
+box the first time and on the amount after that, so logging the same cargo
+again takes one number. A line
 goes on the current run by default, and the leader can move it to an
 earlier run ("that was from #2").
 
@@ -417,7 +418,7 @@ Split across runs   ( ) by how much each run carried   ( ) evenly
   runs by how much each run carried. In the example, #3 carried 36 of the
   50 SCU, so it gets 36/50 of the sale. With mixed units ("SCU" and
   "crates"), even is the only automatic choice, and typed amounts per run
-  still work. Which one is the default is open (§4.9.4).
+  still work. By how much each run carried is the default (§4.9.4).
 - "This sells everything ticked" marks those lines sold. A run is sold once
   all its lines are, and part sold while some are left. A run with no lines
   works as it does today.
@@ -446,9 +447,9 @@ and still gets paid.
 - Shares don't change: a guest on a run gets a share like anyone else.
 - Proof is the weak spot, since a guest can't sign in to confirm. As in Ops,
   a manager can mark a guest's payment received, and it shows as
-  "received (marked by Kestrel)" rather than "✓ received". The payment row
-  prompts for a screenshot, and the receipt names which payments went to
-  guests.
+  "received (marked by Kestrel)" rather than "✓ received". Once it's marked
+  sent, the payment row prompts for a screenshot, and the receipt tags the
+  guest and says "marked received".
 - Nudges skip guests, since they have no Discord id to ping.
 - Guests earn no stats. An admin can link a guest to a member later with the
   existing Ops guest-linking tool, which moves their record over.
@@ -478,15 +479,14 @@ It will follow the order the leader works in:
    Payments.
 5. **Timeline** and **Log**, collapsed while the session is live.
 
-Questions for us before building, since they're product calls rather than
-the org's:
+Two product calls were ours rather than the org's. Both were built as
+proposed (2026-12-05):
 
-- Splitting a sale across runs: by how much each run carried, or evenly by
-  default? Proposal: by how much each run carried whenever every ticked
-  line shares a unit, since that's what the log is for, with even one click
-  away.
-- Should a member's own screen show the loot log as read-only? Proposal:
-  yes; it's how a crew member checks that their 4 SCU was written down.
+- A sale splits across runs by how much each run carried whenever every
+  ticked line shares a unit, since that's what the log is for. Even and
+  typed amounts are one choice away.
+- Crew see the loot log read-only; it's how a crew member checks that their
+  4 SCU was written down.
 
 ## 5. Permissions
 
@@ -567,13 +567,13 @@ CREATE TABLE op_loot_log (
   item TEXT NOT NULL,
   qty REAL NOT NULL,
   unit TEXT NOT NULL,                      -- scu | pcs
-  holder_roster INTEGER,                   -- who has it (op_roster row)
+  holder_roster INTEGER,                   -- whose ship (op_roster row)
   note TEXT,
-  sale_id INTEGER,                         -- op_ledger row that sold it; NULL = unsold
   by_id TEXT NOT NULL,
   created_at REAL NOT NULL,
   edited_at REAL
 );
+ALTER TABLE op_ledger ADD COLUMN loot TEXT;  -- JSON list of loot line ids a sale sells
 ```
 
 Run boundaries are the runs' own `started_at` / `ended_at`. Who has a share,
@@ -694,6 +694,38 @@ Slice 4 (proof + receipts):
   undisputed, pings its recipient once (`nudged_at` claim; `_mentions`
   honors the ping opt-out). Sessions only; Ops payments aren't nudged.
 
+Revision §4.9 (built 2026-12-05):
+
+- Loot log: `POST /session/loot` (no `run_id` = the run that's going),
+  `PUT|DELETE /session/loot/{id}` (also moves a line to another run). The
+  db helpers are `*_op_haul`, and the log kinds are `haul_add|haul_edit|haul_delete`,
+  because Ops' loot rolls already own `*_op_loot` and `loot_add`.
+- A line has no `sale_id`. A sale lists the lines it sells in
+  `op_ledger.loot`, and a line is sold while a live sale that says it sells
+  everything (`closes`) lists it (`_session_sold_loot`). Voiding the sale
+  frees the lines with nothing to undo. A sold line can't be edited, moved,
+  deleted or sold again (409).
+- `SessionSaleIn` takes `loot` (line ids; their runs are covered too, and
+  `runs` may then be empty) and `split` even|carried. Carried uses
+  `nav_core.loot_carried_weights` ({run: total qty}, or None when units
+  differ, which falls back to even) as the `covers` weights. Typed `parts`
+  still win. The view's sale `parts` are now aUEC per run whatever the
+  weights were, and each sale carries its `loot` labels.
+- Run state with loot: sold once every line is sold, or a closing sale that
+  names no loot; part sold while any sale covers it or a line is sold. A
+  run with no lines works as before. No take is refused on a run with loot
+  (409), and loot can't go on a No take run.
+- Each run view carries `loot` (with `holder_name`, `sold`, `can_edit`).
+  Crew see it read-only.
+- Guests: `SessionTapIn.guest_name` puts a guest on (an `op_roster` row with
+  `guest_name`; the same name in any case is the same guest). `crew[].guest`,
+  `people[].guest`, payments `from_guest`/`to_guest` and `received_by_name`
+  (set when someone other than the recipient marked it received; Ops
+  payments get it too). The receipt prints "(guest)" and "marked received".
+  The nudge already skipped anyone without a Discord id.
+- Timeline: the axis is at least `TL_MIN_SPAN_S` (1 h) from the start, with
+  15-minute ticks under 2 h and a "now" line while live.
+
 ## 7. Settled calls this design inherits (don't undo)
 
 - Received counts; Sent alone never closes a payment.
@@ -719,12 +751,12 @@ Slice 4 (proof + receipts):
    Confirmed labels, Discord receipt on close, optional confirm nudge.
 5. Cash-out for unsold runs, only if R4 says they pay people for runs that
    haven't sold yet.
-6. Next: the revision in §4.9. Loot log + selling from it (§4.9.1), guests
-   (§4.9.2), the timeline scale (§4.9.3) and the page order (§4.9.4). The
-   timeline fix is a one-line change and can ship first.
+6. Built 2026-12-05: the revision in §4.9. Loot log + selling from it
+   (§4.9.1), guests (§4.9.2), the timeline scale (§4.9.3) and the page
+   order (§4.9.4).
 
 Dropped: the org cut slice (no cut, Q3). Guest support was dropped after Q8
-and comes back in §4.9.2.
+and came back in §4.9.2.
 
 ## 9. Open questions (sent to the org 2026-11-14, answered 2026-11-25)
 
