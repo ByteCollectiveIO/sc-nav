@@ -55,14 +55,21 @@ Under **Start an op**, pick **Repeat runs**, name it (e.g. `Pyro cargo raid`)
 and click `Start`. You're on, and run 1 is going.
 
 - The page is four panels, top to bottom: **Run N** (the live run, cyan
-  edge), **Earlier runs**, **Money** and **Record** (Timeline, Log, End
-  session). Crew who aren't running it get a **You earned / Still to get**
-  readout under the title.
+  edge), **Earlier runs**, **Money** and **Record** (Timeline, Log). While
+  a run is going, Money is one line (the sum: sold − expenses = to split)
+  with **Record a sale**, and the rest folds under **Show…**. After **End
+  session** Money moves to the top with **Payments** first.
+- Crew who aren't running it get a **You earned / Still to get** readout
+  under the title, the sum behind it ("230,000 your share + 30,000
+  expenses paid back = 260,000 to get"), and their own payment with
+  **Confirm received** right there.
 - **Run N** holds everything you do during a run: **Run done** at the top
-  right, then who's **On the run** (each chip times this run), who's
+  right (on a phone it's pinned to the bottom of the screen with the run
+  clock), then who's **On the run** (each chip times this run), who's
   **Off · seen today**, **Add someone**, and **Loot this run** with
   **Log loot**. Tapped Run done by mistake? **Delete run N** under it
-  merges the run back.
+  merges the run back. **End session** is at the foot of the panel.
+  Times read "33 s", "42 min" or "1 h 05".
 - **Tap a name** to check someone off (✕ on the chip) or back on (+).
   **Add someone** finds an org
   member and puts them on. Someone who isn't in the app goes on with

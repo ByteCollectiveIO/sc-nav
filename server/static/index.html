@@ -3357,6 +3357,35 @@
     .rs-tl-row { grid-template-columns: 68px 1fr 44px; }
   }
   .rs-tl-form p.muted { margin: 4px 0; }
+  /* The sum behind the money readouts, in words and figures. */
+  .rs-sum { margin: 8px 0 10px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .rs-sum b { color: var(--text); font-weight: 600; }
+  .rs-you-tx { margin: 4px 0 2px; }
+  .rs-fold { margin-top: 4px; }
+  .rs-fold > summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 6px 0; min-height: 32px;
+    display: flex; align-items: center; gap: 6px; list-style: none; }
+  .rs-fold > summary::-webkit-details-marker { display: none; }
+  .rs-fold > summary::before { content: "▸"; color: var(--dim); }
+  .rs-fold[open] > summary::before { content: "▾"; }
+  .rs-dock { display: flex; align-items: center; gap: 12px; }
+  .rs-dock-clock { display: none; }
+  .rs-loot-empty[hidden] { display: none; }
+  /* Phone: Run done pins to the bottom of the screen with the run clock. */
+  @media (max-width: 600px) {
+    .rs.has-dock { padding-bottom: 76px; }
+    .rs.has-dock .rs-run-now { display: none; }   /* the dock carries the clock */
+    .rs-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; justify-content: space-between;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--panel);
+      border-top: 1px solid var(--accent); box-shadow: 0 -6px 18px rgba(0, 0, 0, .35); }
+    .rs-dock-clock { display: inline; font-size: 14px; font-weight: 700; letter-spacing: 1px; color: var(--accent);
+      font-variant-numeric: tabular-nums; }
+    .rs-dock #rs-done { min-height: 44px; }
+  }
+  @media (pointer: coarse) {
+    .rs .op-x, .rs .ev-btn, .rs .rs-fold > summary, .rs-rec summary.ev-section-h { min-height: 44px; }
+    .rs .op-x { min-width: 44px; }
+    .rs-rec summary.ev-section-h { display: flex; align-items: center; }
+  }
   .rs-toast { flex-wrap: wrap; max-width: calc(100vw - 24px); }
   .rs-tbtn { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--accent);
     font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; }
@@ -8179,6 +8208,14 @@ function attachPickerKeys(input, drop) {
   });
   const close = () => { drop.hidden = true; active = -1;
     input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
+  // aria-expanded follows the list itself (it only changed on keydown, so a
+  // screen reader heard "collapsed" while suggestions showed).
+  if (!drop.id) drop.id = "pick-" + Math.random().toString(36).slice(2, 8);
+  input.setAttribute("aria-controls", drop.id);
+  new MutationObserver(() => {
+    input.setAttribute("aria-expanded", drop.hidden ? "false" : "true");
+    if (drop.hidden) input.removeAttribute("aria-activedescendant");
+  }).observe(drop, { attributes: true, attributeFilter: ["hidden"] });
   input.addEventListener("input", () => { active = -1; });   // list rebuilt → drop highlight
   input.addEventListener("keydown", (e) => {
     const list = opts();
@@ -18655,12 +18692,13 @@ function sessionStopClock() {
 }
 const sessNow = () => Date.now() / 1000 + sessionSkew;
 const sessHM = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-// h:mm, or seconds under a minute: a run logged after the fact is often
-// seconds long, and "0:00" read as nothing happened.
+// "33 s", "42 min", "1 h 05": h:mm read as minutes:seconds and looked frozen
+// between minutes, and "0:00" made a run logged after the fact look empty
+// (2026-12-05 critique).
 function sessDur(sec) {
   if (!(sec >= 60)) return `${Math.max(0, Math.floor(sec || 0))} s`;
   const m = Math.floor(sec / 60);
-  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 }
 
 function sessionTick() {
@@ -18753,7 +18791,10 @@ function drawSession(op) {
   const crewHint = manage ? (on.length ? " · tap a name to check them off" : "") : "";
   const now = live && cur ? `<section class="panel rs-sec rs-live" aria-labelledby="rs-h-now">` +
       `<div class="rs-sec-h"><h3 class="rs-h" id="rs-h-now">Run ${cur.n}</h3>` +
-      (manage ? `<button type="button" class="ev-btn rs-big" id="rs-done">Run done</button>` : "") + `</div>` +
+      // On a phone this pins to the bottom of the screen with the clock, so
+      // the one tap a leader makes every run is always in reach.
+      (manage ? `<div class="rs-dock"><span class="rs-dock-clock" aria-hidden="true">RUN ${cur.n} · <span data-since="${cur.started_at}"></span></span>` +
+        `<button type="button" class="ev-btn primary rs-big" id="rs-done">Run done</button></div>` : "") + `</div>` +
       (manage ? `<p class="muted rs-note rs-note-top">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</p>` : "") +
       `<h4 class="rs-sub-h">On the run (${on.length})${crewHint}</h4>` +
       `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage, cur.started_at)).join("")
@@ -18764,13 +18805,16 @@ function drawSession(op) {
         `<input id="rs-add" class="ti" autocomplete="off" placeholder="Name (2+ letters)">` +
         `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
       `<div class="rs-sec-h rs-loot-h"><h4 class="rs-sub-h">Loot this run</h4>` +
-      (manage ? `<button type="button" class="ev-btn primary rs-big" id="rs-loot">Log loot</button>` : "") + `</div>` +
+      (manage ? `<button type="button" class="ev-btn rs-big" id="rs-loot">Log loot</button>` : "") + `</div>` +
       `<div data-loot-box="${cur.id}"></div>` +
       ((cur.loot || []).length ? sessionLootList(cur.loot, manage)
         : `<p class="muted rs-note rs-loot-empty">${manage ? "Nothing yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged yet."}</p>`) +
       (manage && cur.can_delete ? `<p class="rs-undo-line muted">Tapped Run done by mistake? ` +
         `<button type="button" class="rs-link" data-rs-rundel="${cur.id}">Delete run ${cur.n}</button> merges it back into run ${cur.n - 1}.</p>` : "") +
       `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
+      (op.can_manage ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
+        (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") +
+        `<span class="muted">Done for the day? Ends this run and checks everyone off. Selling and paying carry on after.</span></div>` : "") +
     `</section>` : "";
   const crewOnly = live && !op.can_manage
     ? `<p class="muted rs-note">The leader checks people on and off and logs the loot.</p>` : "";
@@ -18780,12 +18824,11 @@ function drawSession(op) {
       (live ? "" : `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>`) + crewOnly +
       (earlier.length ? `<div class="rs-cards">${earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")}</div>`
         : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
-      `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not. Fix someone's time on the Timeline.</p>` +
+      `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not.${op.can_manage ? " Fix someone's time on the Timeline." : ""}</p>` +
     `</section>`;
+  // After End session the page is about paying out: Money comes first and
+  // carries Close / Reopen at its foot.
   const endBlock =
-    (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
-      (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") +
-      `<span class="muted">Ends the last run and checks everyone off. Selling and paying carry on after.</span></div>` : "") +
     (op.can_manage && op.phase === "settle" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn primary" id="rs-close">Close session</button>` +
       `<span class="muted">Makes the record final${op.receipts ? " and posts the receipt to Discord" : ""}. Payments can still be marked after.</span></div>` : "") +
     (op.can_manage && op.phase === "closed" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn" id="rs-reopen">Reopen…</button>` +
@@ -18795,8 +18838,12 @@ function drawSession(op) {
     `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
       op.log.slice().reverse().map(e => `<li><time datetime="${esc(e.at)}">${esc(fmtEventTime(e.at))}</time> <span><b>${esc(e.actor_name)}</b> ${esc(e.text)}` +
         (e.reason ? ` <span class="op-reason">— “${esc(e.reason)}”</span>` : "") + `</span></li>`).join("") +
-    `</ul></details>` + endBlock + `</section>`;
-  $("ops-root").innerHTML = `<div class="rs">${head}${now}${runs}${sessionMoneyHtml(op)}${record}</div>`;
+    `</ul></details></section>`;
+  const money = sessionMoneyHtml(op, endBlock);
+  $("ops-root").innerHTML = `<div class="rs${manage && cur ? " has-dock" : ""}">${head}` +
+    (live ? `${now}${runs}${money}` : `${money}${runs}`) + `${record}</div>`;
+  const fold = document.querySelector("#rs-money .rs-fold");
+  if (fold) fold.ontoggle = () => { sessionMoneyOpen[op.id] = fold.open; };
   sessionTick();
   if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
   bindSession(op);
@@ -18825,20 +18872,35 @@ function sessionYouHtml(op) {
   } else if (!inc.length && !out.length && row.share) {
     tiles.push(tile("Payments", "Settled", ""));
   }
-  return `<div class="readouts op-readouts rs-you">${tiles.join("")}</div>`;
+  // Show how "still to get / you send" is made up, so two big numbers never
+  // seem to disagree (critique). Only printed when the parts add up exactly.
+  const f = n => esc(Number(n).toLocaleString());
+  const recv = inc.filter(t => t.done).reduce((a, t) => a + t.amount, 0);
+  const paid = out.filter(t => t.done).reduce((a, t) => a + t.amount, 0);
+  const parts = [[row.share, "your share"], [row.paid_back || 0, "expenses paid back"], [row.kept || 0, "kept"],
+    [-(row.held || 0), "you're holding"], [-recv, "already sent to you"], [paid, "you've sent"]].filter(([n]) => n);
+  const total = parts.reduce((a, [n]) => a + n, 0);
+  const sum = parts.length > 1 && row.left && total === -row.left
+    ? `<p class="rs-sum">${parts.map(([n, w], i) => `${i ? (n < 0 ? " − " : " + ") : ""}${f(Math.abs(n))} ${w}`).join("")} = <b>${f(Math.abs(total))} ${total > 0 ? "to get" : "to send"}</b></p>` : "";
+  // Their own payments, where they can act on them (was ~2,000 px down).
+  const mine = [...inc, ...out].filter(t => !t.done || t.can_receive);
+  return `<div class="readouts op-readouts rs-you">${tiles.join("")}</div>${sum}` +
+    (mine.length ? `<ol class="op-tx rs-you-tx">${mine.map(t => opTxRow(t, op)).join("")}</ol>` : "");
 }
 
 // MONEY (#51 slice 2): sales and expenses across runs, who gets what, and the
 // session's ONE payment list (the same rows and buttons as an op's payments).
-function sessionMoneyHtml(op) {
-  const m = op.money, T = m.totals;
+const sessionMoneyOpen = {};
+function sessionMoneyHtml(op, endBlock = "") {
+  const m = op.money, T = m.totals, live = op.phase === "live";
   const done = op.runs.filter(r => !r.current && !r.no_take);
   const sellable = done.some(r => r.shares);
   // Say what's actually missing: a finished run, or anyone with a share of one.
   const why = !done.length ? "Sales go on finished runs. Tap <b>Run done</b> first."
     : "Nobody has a share of a finished run yet, so there's no one to pay. Fix the stretches on the Timeline if someone was on.";
   const record = m.can_record
-    ? `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-sale"${sellable ? "" : " disabled"}>Record a sale</button>` +
+    // One primary per phase: while a run is live that's Run done.
+    ? `<div class="rs-acts"><button type="button" class="ev-btn${live ? "" : " primary"}" id="rs-sale"${sellable ? "" : " disabled"}>Record a sale</button>` +
       `<button type="button" class="ev-btn" id="rs-expense"${sellable ? "" : " disabled"}>Record an expense</button>` +
       (sellable ? "" : `<span class="muted">${why}</span>`) + `</div>` +
       `<div id="rs-sale-box" hidden></div>` : "";
@@ -18872,25 +18934,48 @@ function sessionMoneyHtml(op) {
   const tx = m.transfers, stored = tx.filter(t => t.stored), planned = tx.filter(t => !t.stored);
   const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
     : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
-      `<p class="ev-note">One list for the whole session. Pay in-game, then tap <b>Confirmed sent</b>: it records who and when. A screenshot is optional. A marked payment stays put and the rest update as sales come in.</p>`;
+      (op.can_manage || tx.some(t => t.can_send) ? `<p class="ev-note">One list for the whole session. Pay in-game, then tap <b>Confirmed sent</b>: it records who and when. A screenshot is optional. A marked payment stays put and the rest update as sales come in.</p>` : "");
   // The unit rides the label so three figures fit a phone row.
   const ro = (label, n) => `<div class="readout"><div class="label">${esc(label)} · aUEC</div>` +
     `<div class="value">${esc(Number(n).toLocaleString())}</div></div>`;
-  return `<section class="panel rs-sec" id="rs-money" aria-labelledby="rs-h-money"><h3 class="rs-h" id="rs-h-money">Money</h3>` +
-    (T.income || T.expenses ? `<div class="readouts op-readouts rs-money-ro">` + ro("Sold", T.income) +
-      (T.expenses ? ro("Expenses", T.expenses) : "") +
-      ro("To split", T.pot + (m.held_expenses || 0) - (m.unplaced || 0)) + `</div>` : "") +
-    (m.unplaced || m.held_expenses ? `<ul class="op-warns">` +
-      (m.held_expenses ? `<li>${esc(fmtAuec(m.held_expenses))} of expenses is on runs that haven't sold yet. It comes off when they sell, and whoever paid it gets it back then.</li>` : "") +
-      (m.unplaced ? `<li>${esc(fmtAuec(m.unplaced))} is on a run nobody had a share of, so it stays with whoever holds it.</li>` : "") + `</ul>` : "") +
-    record + (m.sales.length ? `<h4 class="rs-sub-h">Sales and expenses</h4>` : "") + sales +
-    (people ? `<h4 class="rs-sub-h">Who gets what</h4>` +
+  const f = n => esc(Number(n).toLocaleString());
+  const toSplit = T.pot + (m.held_expenses || 0) - (m.unplaced || 0);
+  const counted = T.expenses - (m.held_expenses || 0);
+  // The sum, written out (critique: "To split" never matched Sold − Expenses
+  // on screen when some expenses wait for an unsold run).
+  const sum = T.income || T.expenses ? `<p class="rs-sum">${f(T.income)} sold` +
+    (counted ? ` − ${f(counted)} expenses` : "") + (m.unplaced ? ` − ${f(m.unplaced)} kept by the holder` : "") +
+    ` = <b>${f(toSplit)} to split</b></p>` : "";
+  const warns = m.unplaced || m.held_expenses ? `<ul class="op-warns">` +
+    (m.held_expenses ? `<li>${f(m.held_expenses)} more in expenses is on runs that haven't sold yet. It comes off when they sell, and whoever paid it gets it back then.</li>` : "") +
+    (m.unplaced ? `<li>${f(m.unplaced)} is on a run nobody had a share of, so it stays with whoever holds it.</li>` : "") + `</ul>` : "";
+  const who = people ? `<h4 class="rs-sub-h">Who gets what</h4>` +
       (m.fixed_ignored ? `<ul class="op-warns"><li>The amounts you typed in don't fit what there is to split any more, so everyone's back on the normal split. Type them again if you still want them.</li></ul>` : "") +
       (m.can_set_pay ? `<p class="muted rs-note">Tap ✎ to type what someone gets. Everyone else shares the rest. Changing times on the Timeline works too.` +
         ((m.others || []).length ? ` <select class="ti rs-pay-other" id="rs-pay-other" aria-label="Pay someone who isn't listed"><option value="">Pay someone not listed…</option>` +
           m.others.map(o => `<option value="${o.roster_id}">${esc(o.name)}</option>`).join("") + `</select>` : "") + `</p>` : "") +
-      people : "") +
-    (tx.length || m.sales.length ? `<h4 class="rs-sub-h">Payments</h4>${pay}` : "") + `</section>`;
+      people : "";
+  const ledger = (m.sales.length ? `<h4 class="rs-sub-h">Sales and expenses</h4>` : "") + sales;
+  // Only the NEXT payment to send is the primary button; the rest stay quiet.
+  let firstSend = true;
+  const payQuiet = pay.replace(/class="ev-btn sm primary" data-tx="sent"/g,
+    m0 => firstSend ? (firstSend = false, m0) : 'class="ev-btn sm" data-tx="sent"');
+  const payments = tx.length || m.sales.length ? `<h4 class="rs-sub-h">Payments</h4>${payQuiet}` : "";
+  const open = `<section class="panel rs-sec" id="rs-money" aria-labelledby="rs-h-money"><h3 class="rs-h" id="rs-h-money">Money</h3>`;
+  // While a run is live the job is running it: money is one line, the sale
+  // buttons, and the rest folded (open if the leader opened it).
+  if (live) {
+    const n = tx.filter(t => !t.done).length;
+    const what = [m.sales.length && "sales and expenses", people && "who gets what",
+      tx.length && (n ? `${n} payment${n === 1 ? "" : "s"} to send` : "payments")].filter(Boolean);
+    return open + (sum || `<p class="muted rs-note rs-note-top">Nothing sold yet.</p>`) + record +
+      (what.length ? `<details class="rs-fold"${sessionMoneyOpen[op.id] ? " open" : ""}><summary>Show ${esc(what.join(", "))}</summary>` +
+        warns + payments + who + ledger + `</details>` : "") + `</section>`;
+  }
+  return open +
+    (T.income || T.expenses ? `<div class="readouts op-readouts rs-money-ro">` + ro("Sold", T.income) +
+      (T.expenses ? ro("Expenses", T.expenses) : "") + ro("To split", toSplit) + `</div>` : "") +
+    sum + warns + payments + record + who + ledger + endBlock + `</section>`;
 }
 
 // The sale / expense form: amount, who holds it, the runs it covers (unsold and
@@ -18940,6 +19025,8 @@ function sessionLootForm(op, runId, line, again) {
     `<input id="rs-l-note" class="ti" maxlength="120" placeholder="Note (optional)" aria-label="Note" value="${esc(line && line.note ? line.note : "")}">` +
     `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-l-save">Save</button>` +
     `<button type="button" class="ev-btn" id="rs-l-cancel">Cancel</button><span class="muted" id="rs-l-msg" role="status"></span></div></div>`;
+  const empty = box.parentElement.querySelector(".rs-loot-empty");
+  if (empty) empty.hidden = true;
   const itemIn = $("rs-l-item"), hint = $("rs-l-hint");
   attachCatalogPicker(itemIn.parentElement, it => {
     $("rs-l-unit").value = String(it.unit || "").toUpperCase() === "SCU" ? "scu" : "pcs";
@@ -18973,7 +19060,7 @@ function sessionLootForm(op, runId, line, again) {
     // The item picker uses Enter to pick a suggestion; that one doesn't save.
     if (e.key === "Enter" && !e.defaultPrevented) { e.preventDefault(); $("rs-l-save").click(); }
   }));
-  $("rs-l-cancel").onclick = () => { box.innerHTML = ""; };
+  $("rs-l-cancel").onclick = () => { box.innerHTML = ""; if (empty) empty.hidden = false; };
   $("rs-l-save").onclick = async () => {
     const qty = Number($("rs-l-qty").value), item = $("rs-l-item").value.trim();
     if (!(qty > 0)) { $("rs-l-msg").textContent = "How much? Give a number."; return; }
