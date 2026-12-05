@@ -19063,3 +19063,74 @@ class RepeatRunsSetPayApiTests(_RepeatRunsHarness):
             "kind": "income", "amount": 6_000, "roster_id": k, "runs": [r1]}).json()
         self.assertTrue(v["money"]["fixed_ignored"])
         self.assertEqual(self._earned(v), {"Kestrel": 3_000, "Vex": 3_000})
+
+
+class RepeatRunsConfirmedSentApiTests(_RepeatRunsHarness):
+    """The payer's Confirmed sent settles a session payment, with who and
+    when; the screenshot is optional and a mis-tap can be undone (user's
+    call, 2026-12-05)."""
+
+    def _sold(self):
+        sid = self._start()["id"]
+        self._tap(sid, "on", discord_id="2")
+        self.now += 600
+        v = self.client.post(f"/api/ops/{sid}/session/run-done").json()
+        k = self._person(v, "Kestrel")["roster_id"]
+        v = self.client.post(f"/api/ops/{sid}/session/sales", json={
+            "kind": "income", "amount": 10_000, "roster_id": k, "runs": [v["runs"][0]["id"]]}).json()
+        t = v["money"]["transfers"][0]
+        return sid, v, t
+
+    def _mark(self, sid, body, code=200):
+        r = self.client.post(f"/api/ops/{sid}/session/transfers/mark", json=body)
+        self.assertEqual(r.status_code, code, r.text)
+        return r.json()
+
+    def _sent(self, sid, t):
+        return self._mark(sid, {"action": "sent", "from_roster": t["from_roster"],
+                                "to_roster": t["to_roster"], "amount": t["amount"]})
+
+    def test_confirmed_sent_settles_it_with_who_and_when(self):
+        sid, v, t = self._sold()
+        self.assertFalse(t["done"])
+        v = self._sent(sid, t)
+        t = v["money"]["transfers"][0]
+        self.assertTrue(t["done"] and t["sent_at"])
+        self.assertEqual(t["sent_by_name"], "Kestrel")
+        self.assertIsNone(t["received_at"])
+        self.assertTrue(t["can_unsend"] and t["can_proof"])       # screenshot optional, still offered
+        self.assertEqual(v["my_todo"], 0)
+        self._as("2")
+        v = self.client.get(f"/api/ops/{sid}").json()
+        self.assertEqual(v["my_todo"], 0)                          # nothing left for the recipient
+        self.assertTrue(v["money"]["transfers"][0]["can_receive"])  # can still dispute
+        self._as("1")
+        txt = str(app._session_receipt_embed(db.get_op(sid), updated=False))
+        self.assertIn("Every payment sent.", txt)
+        self.assertIn("5,000 aUEC sent ✓", txt)
+
+    def test_undo_puts_it_back_to_send(self):
+        sid, v, t = self._sold()
+        v = self._sent(sid, t)
+        tid = v["money"]["transfers"][0]["id"]
+        v = self._mark(sid, {"action": "unsend", "tid": tid})
+        t = v["money"]["transfers"][0]
+        self.assertFalse(t["stored"] or t["sent_at"])
+        self.assertEqual(v["log"][-1]["text"], "took back sent: Kestrel → Vex 5,000 aUEC")
+
+    def test_undo_refused_once_received_or_for_the_recipient(self):
+        sid, v, t = self._sold()
+        tid = self._sent(sid, t)["money"]["transfers"][0]["id"]
+        self._as("2")
+        self._mark(sid, {"action": "unsend", "tid": tid}, 409)
+        self._mark(sid, {"action": "received", "tid": tid})
+        self._as("1")
+        self._mark(sid, {"action": "unsend", "tid": tid}, 409)
+
+    def test_a_dispute_reopens_it(self):
+        sid, v, t = self._sold()
+        tid = self._sent(sid, t)["money"]["transfers"][0]["id"]
+        self._as("2")
+        v = self._mark(sid, {"action": "dispute", "tid": tid, "arrived": 0, "note": "nothing came"})
+        t = v["money"]["transfers"][0]
+        self.assertFalse(t["done"] or t["can_unsend"])

@@ -3235,6 +3235,7 @@
   .rs-note { font-size: 12px; margin-top: 10px; }
   .rs-end { display: flex; gap: 8px; margin-top: 14px; }
   .rs-undo-run { margin-left: auto; color: var(--dim); }
+  .op-t-opt { color: var(--dim); }
   .rs-paybtn { margin-left: 4px; padding: 0 6px; color: var(--dim); }
   .rs-fixed { margin-left: 4px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent);
     border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
@@ -18159,9 +18160,24 @@ function opWarnText(w) {
 
 // One payment row of a payment list (an op's, or a repeat-runs session's —
 // both come from the server's _op_payments). `op.can_manage` only shapes the hint.
+// When a payment was marked: the time today, else the day and time.
+function txWhen(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? hm
+    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
+}
+
 function opTxRow(t, op) {
   const short = t.disputed_at && !t.received_at && t.owed < t.amount;
-  const st = t.received_at ? `<span class="op-t-st done">✓ received${t.received_by_name ? ` <span class="muted">(marked by ${esc(t.received_by_name)})</span>` : ""}</span>`
+  // Repeat runs: the payer's Confirmed sent settles it (who + when shown);
+  // the recipient's confirm and a screenshot are optional extras.
+  const session = op.kind === "session";
+  const sentBy = t.sent_at ? ` <span class="muted">· ${t.sent_by_name ? esc(t.sent_by_name) + " " : ""}${esc(txWhen(t.sent_at))}</span>` : "";
+  const st = session && t.received_at ? `<span class="op-t-st done">✓ sent${sentBy} <span class="muted">· received ✓${t.received_by_name ? ` (marked by ${esc(t.received_by_name)})` : ""}</span></span>`
+    : session && t.done ? `<span class="op-t-st done" title="Marked sent by ${esc(t.sent_by_name || "the payer")}">✓ sent${sentBy}${t.proof ? ` <span class="muted">· screenshot</span>` : ""}</span>`
+    : t.received_at ? `<span class="op-t-st done">✓ received${t.received_by_name ? ` <span class="muted">(marked by ${esc(t.received_by_name)})</span>` : ""}</span>`
     : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
         (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
         (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
@@ -18170,27 +18186,28 @@ function opTxRow(t, op) {
     : `<span class="op-t-st muted">to send</span>`;
   // Payment screenshots (repeat-runs sessions, #51 §4.7).
   const shot = (t.proof_url ? `<a class="ev-btn sm" href="${esc(t.proof_url)}" target="_blank" rel="noopener">Screenshot</a>` : "") +
-    (t.can_proof ? `<button class="ev-btn sm" data-proof="${t.id}" title="A screenshot of the in-game transfer, for proof. Replaceable until they confirm.">${t.proof ? "Replace screenshot" : "Attach screenshot"}</button>` : "");
+    (t.can_proof ? `<button class="ev-btn sm${session ? " op-t-opt" : ""}" data-proof="${t.id}" title="Optional: a screenshot of the in-game transfer. Replaceable until they confirm.">${t.proof ? "Replace screenshot" : session ? "Add screenshot (optional)" : "Attach screenshot"}</button>` : "");
   // A dispute is settled by the recipient confirming once they're whole, so
   // the payer's row would otherwise sit there with nothing to do.
   const missing = short ? esc(fmtAuec(t.owed)) : "what's missing";
   const hint = t.disputed_at && !t.received_at && (t.mine_to_send || op.can_manage)
     ? `<span class="op-t-hint">${t.mine_to_send ? `Send ${short ? "the missing " : ""}${missing} in-game` : `${esc(t.from_name)} sends ${short ? "the missing " : ""}${missing} in-game`}` +
       `, then ${t.can_receive ? "mark it arrived" : `${esc(t.to_name)} confirms`}.</span>` : "";
-  // A guest can't confirm (#51 §4.9.2): the screenshot is the only proof.
-  const guestHint = t.to_guest && t.sent_at && !t.received_at && !t.proof && t.can_proof
-    ? `<span class="op-t-hint">${esc(t.to_name)} is a guest and can't confirm. Attach a screenshot of the transfer, then mark it received.</span>` : "";
   const key = t.stored ? `data-tid="${t.id}"` : `data-from="${t.from_roster}" data-to="${t.to_roster}" data-amt="${t.amount}"`;
   // A disputed payment asks the recipient the only two questions left.
-  const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send) ? `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>` : "") +
-    (t.can_receive ? (t.disputed_at
+  const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send)
+      ? (session ? `<button class="ev-btn sm primary" data-tx="sent" ${key} title="Records that it was sent, with your name and the time">Confirmed sent</button>`
+        : `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>`) : "") +
+    (t.can_unsend ? `<button class="ev-btn sm" data-tx="unsend" ${key} title="Tapped by mistake? Puts it back to send.">Undo</button>` : "") +
+    (session && t.done && t.can_receive ? `<button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key} title="It didn't arrive, or not all of it">Didn't arrive…</button>` : "") +
+    (session && t.done ? "" : t.can_receive ? (t.disputed_at
       ? `<button class="ev-btn sm primary" data-tx="received" ${key}>Rest arrived</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Still short…</button>`
       : `<button class="ev-btn sm primary" data-tx="received" ${key}>${t.to_guest && !t.mine_to_receive ? "Mark received" : "Confirm received"}</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
   return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b>${guestTag(t.from_guest)} → <b>${esc(t.to_name)}</b>${guestTag(t.to_guest)} ` +
     (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
       : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
     ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
-    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${shot}${acts}</span>${hint}${guestHint}</li>`;
+    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${shot}${acts}</span>${hint}</li>`;
 }
 
 function opPayoutPanel(op) {
@@ -18734,10 +18751,10 @@ function sessionMoneyHtml(op) {
     (e.can_void ? `<button class="op-x" data-rs-void="${e.id}" title="Void (stays on the record)" aria-label="Void">✕</button>` : "") + `</li>`).join("") + `</ol>`
     : `<p class="muted rs-note">No sales yet. When cargo sells, record it here and tick the loot or runs it came from.</p>`;
   // Zero left only means "settled" once every payment to/from them is confirmed.
-  const waiting = x => m.transfers.some(t => t.stored && !t.received_at && (t.to_roster === x.roster_id || t.from_roster === x.roster_id));
+  const waiting = x => m.transfers.some(t => t.stored && !t.done && (t.to_roster === x.roster_id || t.from_roster === x.roster_id));
   const left = x => x.left > 0 ? `<span aria-hidden="true">→ </span>sends ${esc(fmtAuec(x.left))}`
     : x.left < 0 ? `gets ${esc(fmtAuec(-x.left))}`
-    : waiting(x) ? `<span class="muted" title="Paid, waiting for the recipient to confirm">unconfirmed</span>` : `<span class="muted">settled</span>`;
+    : waiting(x) ? `<span class="muted" title="A payment to or from them is disputed">disputed</span>` : `<span class="muted">settled</span>`;
   const paidOut = x => !x.paid ? "—" : esc(fmtAuec(x.paid_back)) +
     (x.paid !== x.paid_back ? ` <span class="muted" title="The rest is on runs that haven't sold yet">of ${esc(fmtAuec(x.paid))}</span>` : "");
   const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Runs</th>` +
@@ -18752,7 +18769,7 @@ function sessionMoneyHtml(op) {
   const tx = m.transfers, stored = tx.filter(t => t.stored), planned = tx.filter(t => !t.stored);
   const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
     : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
-      `<p class="ev-note">One list for the whole session. Pay anyone at any point: a marked payment stays put and the rest update as sales come in.</p>`;
+      `<p class="ev-note">One list for the whole session. Pay in-game, then tap <b>Confirmed sent</b>: it records who and when. A screenshot is optional. A marked payment stays put and the rest update as sales come in.</p>`;
   return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Selling and paying</div>` +
     (T.income || T.expenses ? `<div class="op-pot"><span>Sold <b>${esc(fmtAuec(T.income))}</b></span>` +
       (T.expenses ? `<span>expenses ${esc(fmtAuec(T.expenses))} (paid back first)</span>` : "") +

@@ -330,6 +330,15 @@ keep their own share and the payment list only asks them to send the rest.
 
 ### 4.7 Proof of payment
 
+**Changed 2026-12-05 (user's call):** a screenshot shouldn't be needed to
+settle a payment. The payer's (or a manager's) **Confirmed sent** settles a
+session payment and records `sent_by` + `sent_at`, shown on the row. The
+recipient's confirm and the screenshot are optional extras; a dispute
+reopens it. **Undo** (`action: "unsend"`) deletes the stored payment so it
+re-plans, refused once it's received, disputed or has a screenshot. View
+fields `done`, `can_unsend`, `sent_by_name`; the receipt says "Every payment
+sent". One-mission Ops keep recipient confirmation.
+
 The org hasn't said what counts as proof yet (§9.1 R5), so all of these are
 on:
 
