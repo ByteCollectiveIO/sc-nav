@@ -18655,8 +18655,11 @@ function sessionStopClock() {
 }
 const sessNow = () => Date.now() / 1000 + sessionSkew;
 const sessHM = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// h:mm, or seconds under a minute: a run logged after the fact is often
+// seconds long, and "0:00" read as nothing happened.
 function sessDur(sec) {
-  const m = Math.max(0, Math.floor(sec / 60));
+  if (!(sec >= 60)) return `${Math.max(0, Math.floor(sec || 0))} s`;
+  const m = Math.floor(sec / 60);
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
 }
 
