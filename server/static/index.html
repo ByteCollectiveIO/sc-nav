@@ -3370,6 +3370,8 @@
   .rs-dock { display: flex; align-items: center; gap: 12px; }
   .rs-dock-clock { display: none; }
   .rs-loot-empty[hidden] { display: none; }
+  .rs-del { margin-top: 18px; }
+  .rs-del .rs-pay-err { flex-basis: 100%; text-align: left; }
   /* Phone: Run done pins to the bottom of the screen with the run clock. */
   @media (max-width: 600px) {
     .rs.has-dock { padding-bottom: 76px; }
@@ -18813,7 +18815,6 @@ function drawSession(op) {
         `<button type="button" class="rs-link" data-rs-rundel="${cur.id}">Delete run ${cur.n}</button> merges it back into run ${cur.n - 1}.</p>` : "") +
       `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
       (op.can_manage ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
-        (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") +
         `<span class="muted">Done for the day? Ends this run and checks everyone off. Selling and paying carry on after.</span></div>` : "") +
     `</section>` : "";
   const crewOnly = live && !op.can_manage
@@ -18838,7 +18839,7 @@ function drawSession(op) {
     `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
       op.log.slice().reverse().map(e => `<li><time datetime="${esc(e.at)}">${esc(fmtEventTime(e.at))}</time> <span><b>${esc(e.actor_name)}</b> ${esc(e.text)}` +
         (e.reason ? ` <span class="op-reason">— “${esc(e.reason)}”</span>` : "") + `</span></li>`).join("") +
-    `</ul></details></section>`;
+    `</ul></details>` + sessionDeleteHtml(op) + `</section>`;
   const money = sessionMoneyHtml(op, endBlock);
   $("ops-root").innerHTML = `<div class="rs${manage && cur ? " has-dock" : ""}">${head}` +
     (live ? `${now}${runs}${money}` : `${money}${runs}`) + `${record}</div>`;
@@ -18847,6 +18848,27 @@ function drawSession(op) {
   sessionTick();
   if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
   bindSession(op);
+}
+
+// Delete the whole session (user's call 2026-12-05: test runs, mistakes and
+// stale sessions mustn't pile up). Whoever runs it, until it's closed; an
+// admin any time. Quiet, at the foot of the record, with what it takes.
+function sessionOnRecord(op) {
+  const m = op.money;
+  return { runs: op.runs.length, sales: m.sales.filter(e => !e.voided_at).length,
+    loot: op.runs.reduce((a, r) => a + (r.loot || []).length, 0),
+    sent: m.transfers.filter(t => t.stored).length };
+}
+function sessionDeleteHtml(op) {
+  if (!op.can_discard) return "";
+  const k = sessionOnRecord(op);
+  const bits = [k.runs > 1 && `${k.runs} runs`, k.loot && `${k.loot} loot line${k.loot === 1 ? "" : "s"}`,
+    k.sales && `${k.sales} sale${k.sales === 1 ? "" : "s"} and expenses`, k.sent && `${k.sent} marked payment${k.sent === 1 ? "" : "s"}`].filter(Boolean);
+  const what = op.phase === "closed" ? "Admin housekeeping: removes this closed session for good"
+    : bits.length ? `Removes it for good, with ${bits.join(", ")}` : "Started by mistake or a test? Removes it for good";
+  return `<div class="rs-end rs-del"><button type="button" class="ev-btn danger" id="rs-discard">Delete session…</button>` +
+    `<span class="muted">${esc(what)}.${op.receipts && op.phase === "closed" ? " A receipt already posted to Discord stays there." : ""}</span>` +
+    `<span class="rs-pay-err" id="rs-del-msg" role="status"></span></div>`;
 }
 
 // A crew member's first question is "what do I get, and has it been sent?"
@@ -19355,8 +19377,18 @@ function bindSession(op) {
     try { drawSession(await sessionPost(op, "/reopen", { reason: reason.trim() })); } catch (err) { sessionFail(err); }
   };
   if ($("rs-discard")) $("rs-discard").onclick = async () => {
-    if (!(await confirmDialog("Nothing from this session is kept.", { title: "Discard this session?", confirmLabel: "Discard", danger: true }))) return;
-    try { await sessionPost(op, "", null, "DELETE"); location.hash = "#/ops"; } catch (err) { sessionFail(err); }
+    const k = sessionOnRecord(op);
+    const real = k.runs > 1 || k.sales || k.loot || k.sent;
+    // Once anything is on the record, typing the name makes it deliberate.
+    if (real) {
+      const got = await promptDialog(`Everything in "${op.name}" goes: its runs, loot, sales and payments. ` +
+          `This can't be undone. Type the session's name to delete it.`,
+        { title: "Delete this session?", confirmLabel: "Delete session", placeholder: op.name });
+      if (got == null) return;
+      if (got.trim().toLowerCase() !== op.name.trim().toLowerCase()) { $("rs-del-msg").textContent = "The name didn't match, so nothing was deleted."; return; }
+    } else if (!(await confirmDialog("Nothing from this session is kept.", { title: "Delete this session?", confirmLabel: "Delete", danger: true }))) return;
+    try { await sessionPost(op, "", null, "DELETE"); location.hash = "#/ops"; }
+    catch (err) { $("rs-del-msg").textContent = err.message || String(err); }
   };
 }
 
