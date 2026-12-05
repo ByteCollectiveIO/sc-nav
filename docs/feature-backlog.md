@@ -16,6 +16,28 @@ historical design prose that used to live here is preserved verbatim in
 
 ## Now / next
 
+### 51. Server clock check 📝 NOTED (2026-12-05) — after the Nyx I testing
+A capture is stamped with the SERVER's clock when the fix arrives
+(`post_position`: `now = time.time()`; the watcher's `client_time` is sent and
+ignored), and that stamp is the rotation epoch for every body-local
+conversion. So a member's PC clock costs nothing, but a host whose clock is not
+syncing shifts every capture made on it, and nothing in the app shows it. On
+Nyx I the surface moves 0.70 km/s at the equator: 1 s off = 0.7 km. Found
+during the Nyx I rotation testing, where the test PC drifted 0.02 s → 3.0 s in
+two days (`tools/gamelog_live.py` already measures this per fix by SNTP).
+
+- **Build:** one time query at startup and about daily; offset on
+  `/api/health`; an admin warning past ~0.5 s. Read-only, never adjusts
+  anything.
+- **Open call (user):** this adds an outbound request from the server, which
+  is otherwise limited on purpose. Decide the time source and whether
+  `SC_NAV_OFFLINE=1` skips it (it should).
+- **Not this item:** stamping at the watcher with a server-relative offset,
+  which would remove the 0.15–0.4 s poll + network delay. Held until members
+  report surface POIs a few hundred metres off: the delay is a consistent late
+  bias and mostly cancels on the way back to a POI. No PC-clock comparison on
+  its own: the server never uses that clock.
+
 ### Org blueprint readiness + unlock goals ✅ SHIPPED v1.13.0 (2026-09-12)
 
 An org's real goal ("Priority One — Recco Battaglia blueprint initiative":
