@@ -630,6 +630,25 @@ CREATE TABLE IF NOT EXISTS op_stints (
 );
 CREATE INDEX IF NOT EXISTS op_stints_session ON op_stints(session_id, roster_id);
 
+-- Repeat runs loot log (#51 §4.9.1): what each run picked up, before it's
+-- sold. No price (it's only known at the sale) and never inventory. A line
+-- is SOLD while a live closing sale lists it in op_ledger.loot (derived, so
+-- voiding the sale frees it).
+CREATE TABLE IF NOT EXISTS op_loot_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL,
+    run_id INTEGER NOT NULL,
+    item TEXT NOT NULL,
+    qty REAL NOT NULL,
+    unit TEXT NOT NULL,
+    holder_roster INTEGER,
+    note TEXT,
+    by_id TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    edited_at REAL
+);
+CREATE INDEX IF NOT EXISTS op_loot_log_session ON op_loot_log(session_id);
+
 -- Trade planner favorites (#21): a member's saved trade-route configurations.
 -- `data` is a JSON blob of the *plan config* (ship, usable SCU, start, mode,
 -- filters, budget, manual legs) — NOT the resolved legs/prices. Prices move, so a
@@ -1121,6 +1140,7 @@ def init(db_path) -> None:
         # = an ordinary op's entry.
         _ensure_column("op_ledger", "covers", "TEXT")
         _ensure_column("op_ledger", "closes", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column("op_ledger", "loot", "TEXT")     # JSON list of op_loot_log ids a sale sold
         _conn.execute("CREATE INDEX IF NOT EXISTS operations_session "
                       "ON operations(session_id)")
         # Personal vs org goals + blueprint-seeded craft goals (#14.2). A goal is
@@ -3131,6 +3151,42 @@ def list_session_runs(session_id: int) -> list[dict]:
     return [_op_row(r) for r in rows]
 
 
+_HAUL_FIELDS = ("run_id", "item", "qty", "unit", "holder_roster", "note")
+
+
+def list_op_haul(session_id: int) -> list[dict]:
+    with _lock:
+        return [dict(r) for r in _conn.execute(
+            "SELECT * FROM op_loot_log WHERE session_id=? ORDER BY id", (session_id,))]
+
+
+def get_op_haul(lid: int) -> dict | None:
+    with _lock:
+        r = _conn.execute("SELECT * FROM op_loot_log WHERE id=?", (lid,)).fetchone()
+    return dict(r) if r else None
+
+
+def add_op_haul(session_id: int, line: dict, by: str, at: float) -> int:
+    with _lock, _conn:
+        cur = _conn.execute(
+            "INSERT INTO op_loot_log (session_id, run_id, item, qty, unit, holder_roster, note, "
+            "by_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (session_id, *(line.get(k) for k in _HAUL_FIELDS), str(by), at))
+    return cur.lastrowid
+
+
+def update_op_haul(lid: int, line: dict, at: float) -> None:
+    with _lock, _conn:
+        _conn.execute(
+            "UPDATE op_loot_log SET run_id=?, item=?, qty=?, unit=?, holder_roster=?, note=?, "
+            "edited_at=? WHERE id=?", (*(line.get(k) for k in _HAUL_FIELDS), at, lid))
+
+
+def delete_op_haul(lid: int) -> None:
+    with _lock, _conn:
+        _conn.execute("DELETE FROM op_loot_log WHERE id=?", (lid,))
+
+
 def list_op_stints(session_id: int) -> list[dict]:
     with _lock:
         rows = _conn.execute("SELECT * FROM op_stints WHERE session_id=? ORDER BY in_at, id",
@@ -3332,6 +3388,7 @@ def list_op_ledger(op_id: int) -> list[dict]:
         d["covers"] = ({int(k): v for k, v in _u(d["covers"]).items()}
                        if d.get("covers") else None)
         d["closes"] = bool(d.get("closes"))
+        d["loot"] = [int(x) for x in _u(d["loot"])] if d.get("loot") else []
         out.append(d)
     return out
 
@@ -3340,12 +3397,13 @@ def add_op_ledger(op_id: int, e: dict) -> int:
     with _lock, _conn:
         cur = _conn.execute(
             "INSERT INTO op_ledger (op_id, kind, bonus, amount, roster_id, category, note, "
-            "entered_by, created_at, covers, closes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "entered_by, created_at, covers, closes, loot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (op_id, e["kind"], 1 if e.get("bonus") else 0, int(e["amount"]),
              int(e["roster_id"]), e.get("category"), e.get("note"),
              str(e["entered_by"]), e["created_at"],
              _j({str(k): v for k, v in e["covers"].items()}) if e.get("covers") else None,
-             1 if e.get("closes") else 0))
+             1 if e.get("closes") else 0,
+             _j([int(x) for x in e["loot"]]) if e.get("loot") else None))
     return cur.lastrowid
 
 

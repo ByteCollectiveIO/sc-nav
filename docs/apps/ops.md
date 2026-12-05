@@ -54,20 +54,37 @@ For one mission farmed several times a day while people drop in and out.
 Under **Start an op**, pick **Repeat runs**, name it (e.g. `Pyro cargo raid`)
 and click `Start`. You're on, and run 1 is going.
 
+- The **This run** card at the top shows the run number and clock, who's on
+  (each chip times this run),
+  **Log loot**, **Run done** and what this run has picked up so far.
 - **Tap a name** to check someone on or off. **+ someone new** finds an org
-  member and puts them on. Each tap shows a toast for a few seconds:
+  member and puts them on. Someone who isn't in the app goes on with
+  **Add *Name* as a guest**: their chip has a dashed outline and a
+  **guest** tag, and they're tagged everywhere their name shows. Each tap shows a toast for a few seconds:
   **Undo** reverses it, **Earlier…** moves it back 5, 15, 30 or 60 minutes
   (or to an exact time) when you tapped late. Back on within 2 minutes of
   going off counts as one stretch, so a disconnect costs nothing.
+- **Log loot** as you pick it up: how much (SCU or pieces), what it is and
+  whose ship it's in, with an optional note. There's no price; that comes
+  with the sale. The form remembers the last item and ship, so logging more
+  of the same is one number, and **Same again** on the newest line repeats
+  it in one tap. Enter saves. Lines can be fixed (✎), moved to another run
+  or deleted (✕) until they're sold. Crew see the log but can't change it.
 - **Run done** ends the run and starts the next one with whoever is on.
-- **Runs** lists every run with who was on. Anyone on a run for at least
+- **Earlier runs** lists every run with who was on and its loot. An earlier
+  run has its own **Log loot on #N**. Anyone on a run for at least
   2 minutes gets one equal share of it; "joined late" and "left early" are
   labels only. A run that earned nothing (a wipe) gets **No take**.
 - **Record a sale** when cargo sells: the amount, who holds the money, and
-  the runs the cargo came from (unsold runs are ticked). Leave **This sells
-  everything from these runs** on to mark them sold, or untick it for a part
-  sale. A sale is divided evenly across its runs unless you tick **Split
-  unevenly** and type each run's part. **Record an expense** works the same
+  what sold. With loot logged, tick the lines that sold (each ticks its
+  run); runs with no loot are ticked as a whole. **Split** is by what each
+  run carried when the ticked lines share a unit (36 SCU from #2 and 14 SCU
+  from #4 split 36:14), otherwise evenly; you can also type each run's
+  part. Split only appears once two runs are ticked, and shows each run's
+  aUEC as you type the amount. Fully sold runs are folded under
+  **Sold runs**. Leave **This sells everything ticked** on to mark those lines sold,
+  or untick it for a part sale. A run is sold once all its loot is. Voiding
+  the sale frees the lines again. **Record an expense** works the same
   way: it comes off before the split once its runs sell, and whoever paid it
   gets it back.
 - **Who gets what** shows each person's earnings across the session and what
@@ -77,7 +94,9 @@ and click `Start`. You're on, and run 1 is going.
 - **Proof:** after you mark a payment sent, **Attach screenshot** adds a
   screenshot of the in-game transfer. It shows as **paid · screenshot**
   until the recipient confirms (**✓ received** is the stronger proof). Only
-  the session's crew and admins can open it.
+  the session's crew and admins can open it. A guest can't sign in, so the
+  leader marks their payment received; it shows **received (marked by
+  *name*)**, and the row asks for a screenshot first.
 - **Close session** once it has ended makes the record final and posts a
   receipt to the Ops Discord channel: each person's earnings and how much
   is confirmed, screenshotted or still owed. Payments can still be marked

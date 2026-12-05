@@ -3203,11 +3203,14 @@
   .rs-chip.on { color: var(--text); border-color: var(--good); }
   .rs-chip.on .rs-dot { color: var(--good); }
   .rs-chip.me { font-weight: 600; }
+  .rs-chip.guest { border-style: dashed; border-color: var(--barter); }
+  .rs-chip.guest.on { border-color: var(--barter); }
+  .op-tag.rs-guest-tag { color: var(--barter); border-color: var(--barter); font-weight: normal; }
   .rs-t { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .rs-add { max-width: 420px; margin: 4px 0 14px; }
   .rs-acts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 14px; }
   .rs-acts .muted { font-size: 12px; }
-  .rs-done { min-height: 40px; padding: 8px 22px; }
+  .rs-big { min-height: 40px; padding: 8px 22px; }
   .rs-run { border-top: 1px solid var(--border); padding: 8px 0; }
   .rs-run summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; font-size: 13px; }
   .rs-run-n { font-weight: 700; min-width: 2.2em; }
@@ -3231,6 +3234,30 @@
   .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
   .rs-note { font-size: 12px; margin-top: 10px; }
   .rs-end { display: flex; gap: 8px; margin-top: 14px; }
+  .rs-now { border: 1px solid var(--border); border-radius: 6px; padding: 4px 14px 10px; margin: 10px 0 14px; }
+  .rs-sub-h { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 8px 0 4px; }
+  .rs-loot-list { list-style: none; margin: 0 0 6px; padding: 0; }
+  .rs-loot-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
+  .rs-loot-list li > span:first-child { flex: 1; }
+  .rs-loot-list li.sold b { color: var(--dim); font-weight: normal; }
+  .rs-loot-acts { display: inline-flex; gap: 2px; }
+  .rs-loot-form #rs-l-item { flex: 1 1 200px; min-width: 160px; }
+  .rs-loot-form #rs-l-qty { flex: 0 0 120px; min-width: 0; }
+  .rs-loot-form #rs-l-unit { flex: 0 0 auto; min-width: 0; }
+  .rs-loot-form #rs-l-who, .rs-loot-form #rs-l-run { flex: 0 1 auto; min-width: 0; }
+  .rs-loot-form .op-quick-row + .op-quick-row { margin-top: 6px; }
+  .rs-s-group { display: block; width: 100%; padding: 2px 0; }
+  .rs-s-group + .rs-s-group { border-top: 1px solid var(--border-soft); }
+  .rs-s-sold { margin-top: 4px; }
+  .rs-s-sold > summary { font-size: 12px; color: var(--dim); cursor: pointer; padding: 4px 0; }
+  .rs-s-split { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 8px 0 2px; }
+  .rs-s-split[hidden] { display: none; }
+  #rs-s-preview { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .rs-s-err { color: var(--bad); font-size: 13px; margin: 6px 0 0; min-height: 0; }
+  .rs-s-err:empty { display: none; }
+  .rs-loot-list li .ev-btn.sm { white-space: nowrap; }
+  .rs-s-loot { display: flex; align-items: center; gap: 6px; padding: 2px 0 2px 26px; font-size: 13px; }
+  .rs-loot-form #rs-l-note { width: 100%; margin: 6px 0; }
   .rs-check { font-size: 11px; color: var(--warn); border: 1px dashed var(--warn); border-radius: 3px; padding: 0 4px; margin-left: 2px; }
   .rs-tl-scroll { overflow-x: auto; margin: 6px 0; }
   .rs-tl-grid { min-width: 520px; }
@@ -3240,9 +3267,16 @@
   .rs-tl-head .rs-tl-track, .rs-tl-runs .rs-tl-track { background: none; }
   .rs-tl-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--dim); white-space: nowrap; }
   .rs-tl-run { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border); font-size: 11px; color: var(--dim); padding-left: 4px; overflow: hidden; white-space: nowrap; }
+  .rs-tl-row.guest .rs-tl-name { color: var(--barter); }
+  .rs-tl-row.guest .rs-tl-bar { background: var(--barter); }
+  .rs-tl-row.guest .rs-tl-bar.open { background: linear-gradient(90deg, var(--barter) 70%, color-mix(in srgb, var(--barter) 40%, transparent)); }
+  /* a guest is dashed everywhere (chip outline, name), not just violet */
+  .rs-tl-row.guest .rs-tl-name { text-decoration: underline dashed var(--barter); text-underline-offset: 2px; padding-bottom: 3px; }
+  .rs-tl-now { position: absolute; top: -4px; bottom: -4px; border-left: 2px solid var(--warn); }
   .rs-tl-line { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--border); }
   .rs-tl-bar { position: absolute; top: 3px; height: 12px; border: 0; padding: 0; border-radius: 2px; background: var(--accent); }
-  .rs-tl-bar.open { background: linear-gradient(90deg, var(--accent) 70%, transparent); }
+  /* still on: fades, but never below a visible 40% */
+  .rs-tl-bar.open { background: linear-gradient(90deg, var(--accent) 70%, color-mix(in srgb, var(--accent) 40%, transparent)); }
   button.rs-tl-bar { cursor: pointer; }
   button.rs-tl-bar:hover, button.rs-tl-bar:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
   .rs-tl-add { width: 24px; height: 22px; padding: 0; border: 1px solid var(--border); background: none; color: var(--dim); border-radius: 3px; cursor: pointer; }
@@ -3253,6 +3287,20 @@
     .rs-tl-grid { min-width: 0; }
     .rs-tl-row { grid-template-columns: 68px 1fr 24px; gap: 6px; }
     .rs-tl-name { font-size: 12px; }
+    .rs-tl-head .rs-tl-tick:nth-child(even) { display: none; }   /* 15-min labels crowd a phone */
+    /* sale form: the amount gets its own full row instead of 65 px */
+    .rs-sale .op-quick-row > #rs-s-amt, .rs-sale .op-quick-row > .rs-s-lab { flex: 1 1 100%; }
+    .rs-sale .rs-s-lab select { flex: 1; }
+  }
+  @media (pointer: coarse) {   /* after the phone block: same specificity, later wins */
+    .rs-tl-row { grid-template-columns: 110px 1fr 44px; }
+    .rs-tl-add { width: 44px; height: 44px; }
+    .rs-s-run, .rs-s-loot { min-height: 44px; }
+    .rs-s-run input[type=checkbox], .rs-s-loot input[type=checkbox] { width: 20px; height: 20px; }
+    .rs-s-sold > summary { min-height: 44px; display: flex; align-items: center; }
+  }
+  @media (pointer: coarse) and (max-width: 560px) {
+    .rs-tl-row { grid-template-columns: 68px 1fr 44px; }
   }
   .rs-tl-form p.muted { margin: 4px 0; }
   .rs-toast { flex-wrap: wrap; max-width: calc(100vw - 24px); }
@@ -3469,7 +3517,7 @@
     padding: 4px 8px; border-bottom: 1px solid var(--border); }
   .op-split td { padding: 6px 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
   .op-split .num { text-align: right; white-space: nowrap; }
-  .op-split td.send { color: var(--warn); }
+  .op-split td.send { color: var(--text); }   /* holding the cash to pay out is normal, not a warning */
   .op-split td.recv { color: var(--good); }
   .op-split tr.mine td:first-child { font-weight: 700; }
   .op-tx li.mine { background: var(--accent-wash); margin: 0 -8px 4px; padding: 6px 8px; border-radius: 6px; }
@@ -18104,7 +18152,7 @@ function opWarnText(w) {
 // both come from the server's _op_payments). `op.can_manage` only shapes the hint.
 function opTxRow(t, op) {
   const short = t.disputed_at && !t.received_at && t.owed < t.amount;
-  const st = t.received_at ? `<span class="op-t-st done">✓ received</span>`
+  const st = t.received_at ? `<span class="op-t-st done">✓ received${t.received_by_name ? ` <span class="muted">(marked by ${esc(t.received_by_name)})</span>` : ""}</span>`
     : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
         (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
         (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
@@ -18120,17 +18168,20 @@ function opTxRow(t, op) {
   const hint = t.disputed_at && !t.received_at && (t.mine_to_send || op.can_manage)
     ? `<span class="op-t-hint">${t.mine_to_send ? `Send ${short ? "the missing " : ""}${missing} in-game` : `${esc(t.from_name)} sends ${short ? "the missing " : ""}${missing} in-game`}` +
       `, then ${t.can_receive ? "mark it arrived" : `${esc(t.to_name)} confirms`}.</span>` : "";
+  // A guest can't confirm (#51 §4.9.2): the screenshot is the only proof.
+  const guestHint = t.to_guest && t.sent_at && !t.received_at && !t.proof && t.can_proof
+    ? `<span class="op-t-hint">${esc(t.to_name)} is a guest and can't confirm. Attach a screenshot of the transfer, then mark it received.</span>` : "";
   const key = t.stored ? `data-tid="${t.id}"` : `data-from="${t.from_roster}" data-to="${t.to_roster}" data-amt="${t.amount}"`;
   // A disputed payment asks the recipient the only two questions left.
   const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send) ? `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>` : "") +
     (t.can_receive ? (t.disputed_at
       ? `<button class="ev-btn sm primary" data-tx="received" ${key}>Rest arrived</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Still short…</button>`
-      : `<button class="ev-btn sm primary" data-tx="received" ${key}>Confirm received</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
-  return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b> → <b>${esc(t.to_name)}</b> ` +
+      : `<button class="ev-btn sm primary" data-tx="received" ${key}>${t.to_guest && !t.mine_to_receive ? "Mark received" : "Confirm received"}</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
+  return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b>${guestTag(t.from_guest)} → <b>${esc(t.to_name)}</b>${guestTag(t.to_guest)} ` +
     (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
       : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
     ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
-    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${shot}${acts}</span>${hint}</li>`;
+    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${shot}${acts}</span>${hint}${guestHint}</li>`;
 }
 
 function opPayoutPanel(op) {
@@ -18170,7 +18221,7 @@ function opPayoutPanel(op) {
     `<tr><td>${esc(names[x.roster_id] || "?")}</td><td class="num c-opt">${esc(OP_SHARE_WORD[x.weight] || x.weight)}</td>` +
     `<td class="num">${esc(fmtAuec(x.share))}</td><td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td>` +
     `<td class="num c-opt">${x.paid ? esc(fmtAuec(x.paid)) : "—"}</td>` +
-    `<td class="num ${x.balance > 0 ? "send" : x.balance < 0 ? "recv" : ""}">${x.balance > 0 ? "sends " + esc(fmtAuec(x.balance)) : x.balance < 0 ? "gets " + esc(fmtAuec(-x.balance)) : "even"}</td></tr>`).join("");
+    `<td class="num ${x.balance > 0 ? "send" : x.balance < 0 ? "recv" : ""}">${x.balance > 0 ? `<span aria-hidden="true">→ </span>sends ` + esc(fmtAuec(x.balance)) : x.balance < 0 ? "gets " + esc(fmtAuec(-x.balance)) : "even"}</td></tr>`).join("");
   const table = `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Share</th><th class="num">Their cut</th>` +
     `<th class="num c-opt">Holding</th><th class="num c-opt">Paid out</th><th class="num" title="What each person sends or gets, before any payment below is made">Sends / gets</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const totals = `<div class="op-pot"><span>Pot <b>${esc(fmtAuec(T.pot))}</b></span>` +
@@ -18374,7 +18425,7 @@ function wireHitKeys(input, hits) {
 }
 
 // Type-ahead member search for the add + deputy fields (op managers only).
-function bindOpMemberSearch(op, inputId, hitsId, onPick) {
+function bindOpMemberSearch(op, inputId, hitsId, onPick, onGuest) {
   const input = $(inputId), hits = $(hitsId);
   if (!input) return;
   wireHitKeys(input, hits);
@@ -18389,11 +18440,15 @@ function bindOpMemberSearch(op, inputId, hitsId, onPick) {
       hits.innerHTML = (d.members || []).length ? d.members.map(m =>
         `<button type="button" role="option" data-did="${esc(m.discord_id)}"${have.has(m.discord_id) && inputId === "op-add-member" ? " disabled" : ""}>` +
         `${esc(m.name)}${have.has(m.discord_id) && inputId === "op-add-member" ? " — on the roster" : ""}</button>`).join("")
-        : `<span class="muted">No match.</span>`;
+        : (onGuest ? "" : `<span class="muted">No match.</span>`);
+      // Someone who isn't in the app goes on as a guest, by name (#51 §4.9.2).
+      if (onGuest) hits.innerHTML += `<button type="button" role="option" data-guest="1">Add <b>${esc(q)}</b> as a guest <span class="muted">· not in the app</span></button>`;
       hits.hidden = false;
       hits.querySelectorAll("button[data-did]").forEach(b => b.onclick = () => {
         hits.hidden = true; input.value = ""; onPick(b.dataset.did);
       });
+      const g = hits.querySelector("button[data-guest]");
+      if (g) g.onclick = () => { hits.hidden = true; input.value = ""; onGuest(q); };
     }, 200);
   };
 }
@@ -18516,6 +18571,7 @@ function onOpPing(id) {
 // the wire are epoch seconds; `op.now` is the server clock, so the run timer
 // and "Earlier…" agree with it. Money (sales, payments) is slice 2.
 let sessionClock = null, sessionSkew = 0;
+let sessionLootLast = {};          // per session: the last item/unit/holder logged (§4.9.1)
 
 function sessionStopClock() {
   clearInterval(sessionClock); sessionClock = null;
@@ -18536,21 +18592,27 @@ function sessionTick() {
   });
 }
 
-function sessionChip(c, manage) {
+// A guest (§4.9.2): someone not in the app, added by name. Flagged wherever
+// their name shows; nobody can sign in as them.
+const GUEST_TAG = ` <span class="op-tag rs-guest-tag" title="Not in the app: added by name. A manager marks their payments received.">guest</span>`;
+const guestTag = g => g ? GUEST_TAG : "";
+
+function sessionChip(c, manage, runStart = 0) {
+  // An on chip times this run, so it agrees with the RUN clock beside it.
   const body = c.on
-    ? `<span class="rs-dot" aria-hidden="true">●</span>${esc(c.name)} <span class="rs-t" data-since="${c.since}"></span>` +
+    ? `<span class="rs-dot" aria-hidden="true">●</span>${esc(c.name)}${guestTag(c.guest)} <span class="rs-t" data-since="${Math.max(c.since, runStart)}" title="Time on this run"></span>` +
       (c.check ? ` <span class="rs-check" title="On 4 hours with no tap. Still on?">still on?</span>` : "")
-    : `<span class="rs-dot" aria-hidden="true">○</span>${esc(c.name)} <span class="rs-t">${c.since ? `left ${esc(sessHM(c.since))}` : ""}</span>`;
-  const cls = `rs-chip${c.on ? " on" : ""}${c.is_me ? " me" : ""}`;
+    : `<span class="rs-dot" aria-hidden="true">○</span>${esc(c.name)}${guestTag(c.guest)} <span class="rs-t">${c.since ? `left ${esc(sessHM(c.since))}` : ""}</span>`;
+  const cls = `rs-chip${c.on ? " on" : ""}${c.is_me ? " me" : ""}${c.guest ? " guest" : ""}`;
   if (!manage) return `<span class="${cls}">${body}</span>`;
   return `<button type="button" class="${cls}" data-rs-tap="${c.roster_id}" data-rs-act="${c.on ? "off" : "on"}" ` +
-    `aria-label="${esc(c.name)}: ${c.on ? "on the run, tap to check out" : "off, tap to check in"}">${body}</button>`;
+    `aria-label="${esc(c.name)}${c.guest ? " (guest)" : ""}: ${c.on ? "on the run, tap to check out" : "off, tap to check in"}">${body}</button>`;
 }
 
 // Who was on a run and whether it earned them a share (derived server-side).
-function sessionRunCrew(r) {
+function sessionRunCrew(r, guests = new Set()) {
   return r.crew.length ? `<table class="op-share-t rs-crew"><tbody>` + r.crew.map(c =>
-      `<tr><td>${esc(c.name)}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 2 min"}</td>` +
+      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${c.attendance ? esc(OP_ATT_WORD[c.attendance] || c.attendance) : "under 2 min"}</td>` +
       `<td class="num">${sessDur(c.seconds)}</td><td>${c.share ? "1 share" : `<span class="muted">no share</span>`}</td></tr>`).join("") + `</tbody></table>`
     : `<p class="muted">Nobody ${r.current ? "is" : "was"} on.</p>`;
 }
@@ -18562,13 +18624,21 @@ function sessionRunRow(r, op, manage) {
     : r.state === "sold" ? `<span class="rs-state sold">sold · ${esc(fmtAuec(r.pot))}</span>`
     : r.state === "part_sold" ? `<span class="rs-state part">part sold · ${esc(fmtAuec(r.pot))} so far</span>`
     : r.no_take ? `<span class="rs-state">no take</span>` : `<span class="rs-state">unsold</span>`;
-  const crew = sessionRunCrew(r);
+  const crew = sessionRunCrew(r, new Set(op.crew.filter(c => c.guest).map(c => c.roster_id)));
   const act = manage && (r.state === "unsold" || r.no_take)
     ? `<button type="button" class="ev-btn" data-rs-notake="${r.id}" data-undo="${r.no_take ? 1 : ""}">${r.no_take ? "Undo No take" : "No take"}</button>` : "";
-  const tail = r.current ? `${r.shares} with a share so far` : `${r.shares} with a share`;
+  const tail = r.no_take ? "no shares" : r.current ? `${r.shares} with a share so far` : `${r.shares} with a share`;
+  const loot = r.loot || [];
+  const sum = loot.length ? ` · ${loot.slice(0, 2).map(x => esc(sessionLootLabel(x))).join(", ")}` +
+    (loot.length > 2 ? ` +${loot.length - 2} more` : "") : "";
+  const addLoot = manage && op.phase !== "closed" && !r.no_take
+    ? `<button type="button" class="ev-btn sm" data-rs-lootadd="${r.id}">Log loot on #${r.n}</button>` : "";
   return `<details class="rs-run"><summary><span class="rs-run-n">#${r.n}</span>${state}` +
-    `<span class="muted">${esc(when)} · ${len} · ${tail}</span></summary>` +
-    `<div class="rs-run-body">${crew}${act ? `<div class="rs-run-acts">${act}<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span></div>` : ""}</div></details>`;
+    `<span class="muted">${esc(when)} · ${len} · ${tail}${sum}</span></summary>` +
+    `<div class="rs-run-body">${loot.length ? `<div class="rs-sub-h">Loot</div>${sessionLootList(loot)}` : ""}` +
+    `<div data-loot-box="${r.id}"></div>${crew}` +
+    (act || addLoot ? `<div class="rs-run-acts">${addLoot}${act}${act ? `<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span>` : ""}</div>` : "") +
+    `</div></details>`;
 }
 
 const OP_ATT_WORD = { present: "whole run", late: "joined late", left_early: "left early" };
@@ -18588,22 +18658,29 @@ function drawSession(op) {
       (op.ended_at ? ` · ended ${esc(sessHM(op.ended_at))}` : "") + `</div></div>` +
       (cur ? `<div class="rs-run-now">RUN ${cur.n} · <span id="rs-clock" data-since="${cur.started_at}"></span></div>`
            : `<div class="rs-run-now">${op.phase === "closed" ? "CLOSED" : "ENDED"}<span id="rs-clock" hidden></span></div>`) + `</div>` +
-    (live ? `<div class="ev-section-h">On the run (${on.length})</div>` +
-      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` : "") +
+    // THIS RUN first (§4.9.4): who's on, Log loot + Run done, what it's picked up.
+    (live && cur ? `<section class="rs-now" aria-label="This run"><div class="ev-section-h">Run ${cur.n} · on the run (${on.length})</div>` +
+      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage, cur.started_at)).join("") : `<span class="muted">Nobody's on. Tap a name below to check them in.</span>`}</div>` +
+      // Log loot is the action repeated all run; Run done (rare, confirms) stays plain.
+      (manage ? `<div class="rs-acts"><button type="button" class="ev-btn primary rs-big" id="rs-loot">Log loot</button>` +
+        `<button type="button" class="ev-btn rs-big" id="rs-done">Run done</button>` +
+        `<span class="muted">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</span></div>` : "") +
+      `<div data-loot-box="${cur.id}"></div>` +
+      ((cur.loot || []).length ? `<div class="rs-sub-h">Loot this run</div>${sessionLootList(cur.loot, manage)}`
+        : `<p class="muted rs-note">${manage ? "Nothing logged on this run yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged on this run yet."}</p>`) +
+      `</section>` : "") +
+    (live && !op.can_manage ? `<p class="muted rs-note">The leader checks people on and off and logs the loot. Your runs and shares show below.</p>` : "") +
     (off.length ? `<div class="ev-section-h">${live ? "Off · seen today" : "Crew"}</div><div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
     (manage ? `<div class="ev-field rs-add"><label for="rs-add">+ someone new</label>` +
-      `<input id="rs-add" class="ti" autocomplete="off" placeholder="Type 2+ letters of an org member's name">` +
+      `<input id="rs-add" class="ti" autocomplete="off" placeholder="Name (2+ letters)">` +
       `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
-    (manage ? `<div class="rs-acts"><button type="button" class="ev-btn primary rs-done" id="rs-done">Run done</button>` +
-      `<span class="muted">Ends run ${cur ? cur.n : ""} and starts the next with whoever is on.</span></div>` : "") +
-    (live && !op.can_manage ? `<p class="muted">The leader checks people on and off. Your runs and shares show below.</p>` : "") +
     `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
-    `<div class="ev-section-h">Runs</div>` +
-    op.runs.slice().reverse().map(r => sessionRunRow(r, op, op.can_manage)).join("") +
-    (!earlier.length ? `<p class="muted rs-note">Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>` : "") +
+    `<div class="ev-section-h">${live ? "Earlier runs" : "Runs"}</div>` +
+    (earlier.length ? earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")
+      : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
     `<p class="muted rs-note">Anyone on a run for at least 2 minutes gets one equal share of it.</p>` +
-    sessionTimelineHtml(op) +
     sessionMoneyHtml(op) +
+    sessionTimelineHtml(op) +
     (op.can_manage && live ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
       (op.can_discard ? `<button type="button" class="ev-btn danger" id="rs-discard">Discard</button>` : "") + `</div>` : "") +
     (op.can_manage && op.phase === "settle" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn primary" id="rs-close">Close session</button>` +
@@ -18633,21 +18710,22 @@ function sessionMoneyHtml(op) {
     `<li class="${e.voided_at ? "void" : ""}"><span class="op-l-amt ${e.kind}">${e.kind === "expense" ? "−" : "+"}${esc(fmtAuec(e.amount))}</span>` +
     `<span>${e.kind === "expense" ? esc(e.category || "expense") + " paid by" : "sale held by"} <b>${esc(e.name)}</b> · ` +
     `run${e.runs.length > 1 ? "s" : ""} ${e.runs.map(n => (e.uneven ? `#${n} (${esc(fmtAuec(e.parts[n]))})` : `#${n}`)).join(", ")}` +
-    (e.kind === "income" ? (e.closes ? " · sold everything" : " · part of it") : "") +
+    ((e.loot || []).length ? ` · ${e.loot.map(esc).join(", ")}` : "") +
+    (e.kind === "income" ? (e.closes ? ((e.loot || []).length ? "" : " · sold everything") : " · part of it") : "") +
     (e.note ? ` — ${esc(e.note)}` : "") + ` <span class="muted">· by ${esc(e.entered_by_name)}</span>` +
     (e.voided_at ? ` <span class="op-reason">voided${e.void_reason ? ` — “${esc(e.void_reason)}”` : ""}</span>` : "") + `</span>` +
     (e.can_void ? `<button class="op-x" data-rs-void="${e.id}" title="Void (stays on the record)" aria-label="Void">✕</button>` : "") + `</li>`).join("") + `</ol>`
-    : `<p class="muted">No sales yet. When cargo sells, record it here and pick the runs it came from.</p>`;
+    : `<p class="muted rs-note">No sales yet. When cargo sells, record it here and tick the loot or runs it came from.</p>`;
   // Zero left only means "settled" once every payment to/from them is confirmed.
   const waiting = x => m.transfers.some(t => t.stored && !t.received_at && (t.to_roster === x.roster_id || t.from_roster === x.roster_id));
-  const left = x => x.left > 0 ? `sends ${esc(fmtAuec(x.left))}`
+  const left = x => x.left > 0 ? `<span aria-hidden="true">→ </span>sends ${esc(fmtAuec(x.left))}`
     : x.left < 0 ? `gets ${esc(fmtAuec(-x.left))}`
     : waiting(x) ? `<span class="muted" title="Paid, waiting for the recipient to confirm">unconfirmed</span>` : `<span class="muted">settled</span>`;
   const paidOut = x => !x.paid ? "—" : esc(fmtAuec(x.paid_back)) +
     (x.paid !== x.paid_back ? ` <span class="muted" title="The rest is on runs that haven't sold yet">of ${esc(fmtAuec(x.paid))}</span>` : "");
   const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Runs</th>` +
     `<th class="num">Earned</th><th class="num c-opt">Holding</th><th class="num c-opt" title="Expenses they paid that are paid back to them">Paid back</th><th class="num">Still</th></tr></thead><tbody>` +
-    m.people.map(x => `<tr class="${x.is_me ? "mine" : ""}"><td>${esc(x.name)}</td><td class="num c-opt">${x.runs}</td>` +
+    m.people.map(x => `<tr class="${x.is_me ? "mine" : ""}"><td>${esc(x.name)}${guestTag(x.guest)}</td><td class="num c-opt">${x.runs}</td>` +
       `<td class="num">${esc(fmtAuec(x.share))}${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}</td>` +
       `<td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td><td class="num c-opt">${paidOut(x)}</td>` +
       `<td class="num ${x.left > 0 ? "send" : x.left < 0 ? "recv" : ""}">${left(x)}</td></tr>`).join("") + `</tbody></table></div>` : "";
@@ -18655,7 +18733,7 @@ function sessionMoneyHtml(op) {
   const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
     : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
       `<p class="ev-note">One list for the whole session. Pay anyone at any point: a marked payment stays put and the rest update as sales come in.</p>`;
-  return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Money</div>` +
+  return `<div class="op-sub" id="rs-money"><div class="ev-section-h">Selling and paying</div>` +
     (T.income || T.expenses ? `<div class="op-pot"><span>Sold <b>${esc(fmtAuec(T.income))}</b></span>` +
       (T.expenses ? `<span>expenses ${esc(fmtAuec(T.expenses))} (paid back first)</span>` : "") +
       `<span>split so far <b>${esc(fmtAuec(T.pot + (m.held_expenses || 0) - (m.unplaced || 0)))}</b></span></div>` : "") +
@@ -18669,62 +18747,184 @@ function sessionMoneyHtml(op) {
 
 // The sale / expense form: amount, who holds it, the runs it covers (unsold and
 // part-sold ticked), "sells everything", and an optional uneven split per run.
+// LOOT LOG (#51 §4.9.1): what each run picked up, before it sells. No price.
+function sessionLootLabel(x) {
+  const q = Number.isInteger(x.qty) ? x.qty.toLocaleString() : String(x.qty);
+  return `${q} ${x.unit === "scu" ? "SCU" : (x.qty === 1 ? "piece" : "pieces")} ${x.item}`;
+}
+function sessionLootList(lines, again = false) {
+  const last = again ? lines.filter(x => !x.sold && x.can_edit).pop() : null;
+  return `<ul class="rs-loot-list">` + lines.map(x =>
+    `<li class="${x.sold ? "sold" : ""}"><span><b>${esc(sessionLootLabel(x))}</b>` +
+    (x.holder_name ? ` <span class="muted">· ${esc(x.holder_name)}'s ship</span>` : "") +
+    (x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : "") + `</span>` +
+    (x.sold ? `<span class="rs-state sold">sold</span>` : "") +
+    (last && x.id === last.id ? `<button type="button" class="ev-btn sm" data-rs-lootagain="${x.id}" title="Log the same again: one tap, then Save">Same again</button>` : "") +
+    (x.can_edit ? `<span class="rs-loot-acts"><button type="button" class="op-x" data-rs-lootedit="${x.id}" title="Change or move to another run" aria-label="Edit ${esc(x.item)}">✎</button>` +
+      `<button type="button" class="op-x" data-rs-lootdel="${x.id}" title="Delete" aria-label="Delete ${esc(x.item)}">✕</button></span>` : "") +
+    `</li>`).join("") + `</ul>`;
+}
+
+function sessionLootForm(op, runId, line, again) {
+  const box = document.querySelector(`[data-loot-box="${runId}"]`);
+  if (!box) return;
+  const sb = $("rs-sale-box");                     // one form open at a time
+  if (sb) { sb.hidden = true; sb.innerHTML = ""; }
+  document.querySelectorAll("[data-loot-box]").forEach(b => { if (b !== box) b.innerHTML = ""; });
+  const last = sessionLootLast[op.id] || {};
+  const me = op.money.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
+  const src = line || again;                       // editing, or "same again"
+  const holder = src ? src.holder_roster : (last.holder ?? me ?? (lead && lead.roster_id));
+  const unit = src ? src.unit : (last.unit || "scu");
+  const items = [...new Set(op.runs.flatMap(r => (r.loot || []).map(x => x.item)))];
+  const runs = op.runs.filter(r => !r.no_take).slice().reverse();
+  box.innerHTML = `<div class="ev-form-card rs-sale rs-loot-form"><div class="ev-section-h">${line ? "Change loot" : "Log loot"}</div>` +
+    `<div class="op-quick-row">` +
+    `<input id="rs-l-qty" class="ti" type="number" min="0" step="any" placeholder="How much" aria-label="How much" value="${src ? src.qty : ""}">` +
+    `<select id="rs-l-unit" class="ti" aria-label="Unit"><option value="scu"${unit === "scu" ? " selected" : ""}>SCU</option><option value="pcs"${unit === "pcs" ? " selected" : ""}>pieces</option></select>` +
+    `<input id="rs-l-item" class="ti" maxlength="60" list="rs-l-items" placeholder="What, e.g. Gold" aria-label="What it is" value="${esc(src ? src.item : (last.item || ""))}">` +
+    `<datalist id="rs-l-items">${items.map(i => `<option value="${esc(i)}">`).join("")}</datalist></div>` +
+    `<div class="op-quick-row"><label class="rs-s-lab">ship <select id="rs-l-who" class="ti" aria-label="Whose ship it's in"><option value="">not set</option>` +
+      op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === holder ? " selected" : ""}>${esc(c.name)}'s ship</option>`).join("") + `</select></label>` +
+    `<label class="rs-s-lab">from <select id="rs-l-run" class="ti" aria-label="Which run">` +
+      runs.map(r => `<option value="${r.id}"${r.id === runId ? " selected" : ""}>run #${r.n}${r.current ? " (this run)" : ""}</option>`).join("") + `</select></label></div>` +
+    `<input id="rs-l-note" class="ti" maxlength="120" placeholder="Note (optional)" aria-label="Note" value="${esc(line && line.note ? line.note : "")}">` +
+    `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-l-save">Save</button>` +
+    `<button type="button" class="ev-btn" id="rs-l-cancel">Cancel</button><span class="muted" id="rs-l-msg" role="status"></span></div></div>`;
+  // Logging the same cargo again takes one number: the item is remembered.
+  // What's it? first; once an item is remembered, logging more of it is one number.
+  if (again) $("rs-l-save").focus();
+  else (line || last.item ? $("rs-l-qty") : $("rs-l-item")).focus();
+  box.querySelectorAll("input").forEach(i => i.addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); $("rs-l-save").click(); }
+  }));
+  $("rs-l-cancel").onclick = () => { box.innerHTML = ""; };
+  $("rs-l-save").onclick = async () => {
+    const qty = Number($("rs-l-qty").value), item = $("rs-l-item").value.trim();
+    if (!(qty > 0)) { $("rs-l-msg").textContent = "How much? Give a number."; return; }
+    if (!item) { $("rs-l-msg").textContent = "Say what it is."; return; }
+    const who = $("rs-l-who").value;
+    const body = { item, qty, unit: $("rs-l-unit").value, roster_id: who ? Number(who) : null,
+                   run_id: Number($("rs-l-run").value), note: $("rs-l-note").value.trim() };
+    $("rs-l-save").disabled = true;
+    try {
+      const v = line ? await sessionPost(op, `/loot/${line.id}`, body, "PUT") : await sessionPost(op, "/loot", body);
+      sessionLootLast[op.id] = { item, unit: body.unit, holder: body.roster_id };
+      drawSession(v);
+    } catch (err) { $("rs-l-save").disabled = false; $("rs-l-msg").textContent = err.message; }
+  };
+}
+
 function sessionSaleForm(op, kind) {
   const box = $("rs-sale-box"), m = op.money, sale = kind === "income";
-  const runs = op.runs.filter(r => !r.current && !r.no_take && r.shares).reverse();
+  document.querySelectorAll("[data-loot-box]").forEach(b => { b.innerHTML = ""; });   // one form at a time
+  const all = op.runs.filter(r => !r.current && !r.no_take && r.shares).reverse();
+  // A fully sold run rarely gets another sale: tucked away, not offered.
+  const runs = all.filter(r => r.state !== "sold"), sold = all.filter(r => r.state === "sold");
   const me = m.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
   const who = op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === (me ?? (lead && lead.roster_id)) ? " selected" : ""}>${esc(c.name)}</option>`).join("");
   const word = { sold: "sold", part_sold: "part sold", unsold: "unsold" };
+  const open = r => (r.loot || []).filter(x => !x.sold);
+  // With loot logged, a sale is picked line by line (§4.9.1); runs with no
+  // loot can still be ticked as a whole.
+  const hasLoot = sale && all.some(r => open(r).length);
+  const group = r => `<div class="rs-s-group"><label class="rs-s-run"><input type="checkbox" value="${r.id}"${!hasLoot && r.state !== "sold" ? " checked" : ""}> #${r.n} ` +
+      `<span class="muted">${r.shares} with a share · ${word[r.state] || r.state}</span>` +
+      `<input type="number" class="ti rs-s-part" data-run="${r.id}" min="1" step="1" placeholder="aUEC" aria-label="Amount for run ${r.n}" hidden></label>` +
+      (hasLoot ? open(r).map(x => `<label class="rs-s-loot"><input type="checkbox" value="${x.id}" data-run="${r.id}" data-unit="${esc(x.unit)}" data-qty="${x.qty}"> <span>${esc(sessionLootLabel(x))}` +
+        (x.holder_name ? ` <span class="muted">· ${esc(x.holder_name)}'s ship</span>` : "") + `</span></label>`).join("") : "") + `</div>`;
   box.innerHTML = `<div class="ev-form-card rs-sale"><div class="ev-section-h">${sale ? "Record a sale" : "Record an expense"}</div>` +
     `<div class="op-quick-row"><input id="rs-s-amt" class="ti" type="number" min="1" max="100000000000" step="1" placeholder="aUEC" aria-label="Amount">` +
     `<label class="rs-s-lab">${sale ? "held by" : "paid by"} <select id="rs-s-who" class="ti" aria-label="${sale ? "Who holds the money" : "Who paid"}">${who}</select></label>` +
     (sale ? "" : `<select id="rs-s-cat" class="ti" aria-label="Expense kind">${m.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select>`) + `</div>` +
-    `<fieldset class="rs-s-runs"><legend>${sale ? "Cargo from runs" : "For runs"}</legend>` +
-    runs.map(r => `<label class="rs-s-run"><input type="checkbox" value="${r.id}"${r.state !== "sold" ? " checked" : ""}> #${r.n} ` +
-      `<span class="muted">${r.shares} with a share · ${word[r.state] || r.state}</span>` +
-      `<input type="number" class="ti rs-s-part" data-run="${r.id}" min="1" step="1" placeholder="aUEC" aria-label="Amount for run ${r.n}" hidden></label>`).join("") + `</fieldset>` +
-    `<label class="op-rules-chk"><input type="checkbox" id="rs-s-uneven"> Split unevenly (one run carried more)</label>` +
-    (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> This sells everything from these runs</label>` : "") +
+    `<fieldset class="rs-s-runs"><legend>${hasLoot ? "What sold" : sale ? "Cargo from runs" : "For runs"}</legend>` +
+    (runs.length ? runs.map(group).join("") : `<p class="muted rs-note">Every finished run is sold.</p>`) +
+    (sold.length ? `<details class="rs-s-sold"><summary>Sold runs (${sold.length})</summary>${sold.map(group).join("")}</details>` : "") + `</fieldset>` +
+    `<div class="rs-s-split" id="rs-s-splitrow" hidden><label class="rs-s-lab">Split <select id="rs-s-split" class="ti" aria-label="How to split it across runs">` +
+      (hasLoot ? `<option value="carried">by what each run carried</option>` : "") +
+      `<option value="even">evenly across the runs</option><option value="typed">type each run's part</option></select></label>` +
+      `<span class="muted" id="rs-s-preview" aria-live="polite"></span></div>` +
+    (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> <span id="rs-s-closes-l"></span></label>` : "") +
     `<input id="rs-s-note" class="ti" maxlength="200" placeholder="Note, e.g. sold at Ruin Station" aria-label="Note">` +
     `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-s-save">Save</button>` +
     `<button type="button" class="ev-btn" id="rs-s-cancel">Cancel</button>` +
-    `<span class="muted" id="rs-s-hint"></span></div></div>`;
+    `<span class="muted" id="rs-s-hint"></span></div>` +
+    `<p class="rs-s-err" id="rs-s-err" role="alert"></p></div>`;
   box.hidden = false;
+  const err = t => { $("rs-s-err").textContent = t; };
   const parts = () => [...box.querySelectorAll(".rs-s-part")];
-  const sync = () => {
-    const uneven = $("rs-s-uneven").checked;
-    $("rs-s-hint").textContent = uneven ? "Type each run's part; they must add up to the total."
-      : sale ? "Divided evenly across the runs, then equally among each run's crew."
-      : "Comes off before the split once its runs sell; whoever paid it gets it back.";
-    parts().forEach(i => { i.hidden = !uneven || !box.querySelector(`.rs-s-run input[type=checkbox][value="${i.dataset.run}"]`).checked; });
+  const runBox = rid => box.querySelector(`.rs-s-run input[type=checkbox][value="${rid}"]`);
+  const lootTicked = () => [...box.querySelectorAll(".rs-s-loot input:checked")];
+  const picked = () => [...box.querySelectorAll(".rs-s-run input[type=checkbox]:checked")];
+  const nOf = rid => op.runs.find(r => r.id === Number(rid)).n;
+  // What each ticked run carried, or null when the units differ.
+  const carried = () => {
+    const t = lootTicked();
+    if (!t.length || new Set(t.map(i => i.dataset.unit)).size !== 1) return null;
+    const w = {};
+    t.forEach(i => { w[i.dataset.run] = (w[i.dataset.run] || 0) + Number(i.dataset.qty); });
+    return w;
   };
-  box.querySelectorAll(".rs-s-run input[type=checkbox]").forEach(c => c.onchange = sync);
-  $("rs-s-uneven").onchange = sync;
+  const sync = () => {
+    const ticks = picked(), amount = parseInt($("rs-s-amt").value, 10);
+    // Split only means something across two or more runs.
+    $("rs-s-splitrow").hidden = ticks.length < 2;
+    const mode = ticks.length < 2 ? "even" : $("rs-s-split").value, w = carried();
+    if (sale) $("rs-s-closes-l").textContent = lootTicked().length
+      ? "This sells everything ticked" : "This sells everything from these runs";
+    // Each run's part in aUEC, live: the money, not the cargo.
+    const weights = mode === "carried" && w ? w : mode === "even" || (mode === "carried" && !w)
+      ? Object.fromEntries(ticks.map(c => [c.value, 1])) : null;
+    const tot = weights ? Object.values(weights).reduce((a, b) => a + b, 0) : 0;
+    $("rs-s-preview").textContent = ticks.length < 2 ? ""
+      : mode === "typed" ? "Type each run's part; they must add up to the total."
+      : (mode === "carried" && !w ? "Those lines don't share a unit, so evenly: " : "") +
+        (amount > 0 && tot ? ticks.map(c => `#${nOf(c.value)} ≈ ${fmtAuec(Math.round(amount * (weights[c.value] || 0) / tot))}`).join(" · ")
+          : "Enter the amount to see each run's part.");
+    $("rs-s-hint").textContent = sale ? (ticks.length ? "Then equally among each run's crew." : "")
+      : "Comes off before the split once its runs sell; whoever paid it gets it back.";
+    parts().forEach(i => { i.hidden = mode !== "typed" || !runBox(i.dataset.run).checked; });
+    if (ticks.length) err("");
+  };
+  box.querySelectorAll(".rs-s-loot input").forEach(c => c.onchange = () => {
+    // Ticking a line ticks its run; unticking a run's last line unticks it.
+    const any = box.querySelector(`.rs-s-loot input[data-run="${c.dataset.run}"]:checked`);
+    runBox(c.dataset.run).checked = !!any;
+    sync();
+  });
+  box.querySelectorAll(".rs-s-run input[type=checkbox]").forEach(c => c.onchange = () => {
+    if (!c.checked) box.querySelectorAll(`.rs-s-loot input[data-run="${c.value}"]`).forEach(i => { i.checked = false; });
+    sync();
+  });
+  $("rs-s-split").onchange = sync;
+  $("rs-s-amt").oninput = sync;
   sync();
   $("rs-s-cancel").onclick = () => { box.hidden = true; box.innerHTML = ""; };
   $("rs-s-amt").focus();
   $("rs-s-save").onclick = async () => {
     const amount = parseInt($("rs-s-amt").value, 10);
-    if (!(amount > 0)) { opSay("Enter an amount in aUEC."); return; }
-    const picked = [...box.querySelectorAll(".rs-s-run input[type=checkbox]:checked")].map(c => Number(c.value));
-    if (!picked.length) { opSay("Tick the runs it covers."); return; }
-    const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: picked,
+    if (!(amount > 0)) { err("Enter the amount in aUEC."); $("rs-s-amt").focus(); return; }
+    const ids = picked().map(c => Number(c.value));
+    if (!ids.length) { err(hasLoot ? "Tick the loot that sold (or a run)." : "Tick the runs it covers."); return; }
+    const mode = ids.length < 2 ? "even" : $("rs-s-split").value;
+    const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: ids,
+      loot: lootTicked().map(i => Number(i.value)), split: mode === "carried" ? "carried" : "even",
       note: $("rs-s-note").value.trim() };
     if (sale) body.closes = $("rs-s-closes").checked;
     else body.category = $("rs-s-cat").value;
-    if ($("rs-s-uneven").checked) {
+    if (mode === "typed") {
       body.parts = {};
-      for (const rid of picked) {
+      for (const rid of ids) {
         const v = parseInt(box.querySelector(`.rs-s-part[data-run="${rid}"]`).value, 10);
-        if (!(v > 0)) { opSay("Give each ticked run its amount."); return; }
+        if (!(v > 0)) { err("Give each ticked run its amount."); return; }
         body.parts[rid] = v;
       }
       const sum = Object.values(body.parts).reduce((a, b) => a + b, 0);
-      if (sum !== amount) { opSay(`The runs add up to ${fmtAuec(sum)}, not ${fmtAuec(amount)}.`); return; }
+      if (sum !== amount) { err(`The runs add up to ${fmtAuec(sum)}, not ${fmtAuec(amount)}.`); return; }
     }
     $("rs-s-save").disabled = true;
     try { drawSession(await sessionPost(op, "/sales", body)); }
-    catch (err) { $("rs-s-save").disabled = false; opSay(err.message); }
+    catch (e) { $("rs-s-save").disabled = false; err(e.message); }
   };
 }
 
@@ -18752,6 +18952,11 @@ function bindSession(op) {
       const d = await sessionPost(op, "/tap", { action: "on", discord_id: did });
       drawSession(d.view); sessionToast(d.view, d.undo);
     } catch (err) { sessionFail(err); }
+  }, async name => {
+    try {
+      const d = await sessionPost(op, "/tap", { action: "on", guest_name: name });
+      drawSession(d.view); sessionToast(d.view, d.undo);
+    } catch (err) { sessionFail(err); }
   });
   if ($("rs-done")) $("rs-done").onclick = async () => {
     const cur = op.runs.find(r => r.current), n = op.crew.filter(c => c.on).length;
@@ -18762,6 +18967,24 @@ function bindSession(op) {
   root.querySelectorAll("[data-rs-notake]").forEach(b => b.onclick = async () => {
     try { drawSession(await sessionPost(op, `/runs/${b.dataset.rsNotake}/no-take`, { undo: !!b.dataset.undo })); }
     catch (err) { sessionFail(err); }
+  });
+  const cur = op.runs.find(r => r.current);
+  if ($("rs-loot") && cur) $("rs-loot").onclick = () => sessionLootForm(op, cur.id);
+  root.querySelectorAll("[data-rs-lootadd]").forEach(b => b.onclick = () => sessionLootForm(op, Number(b.dataset.rsLootadd)));
+  const lootById = id => { for (const r of op.runs) { const x = (r.loot || []).find(l => l.id === id); if (x) return [x, r]; } return []; };
+  root.querySelectorAll("[data-rs-lootagain]").forEach(b => b.onclick = () => {
+    const [x, r] = lootById(Number(b.dataset.rsLootagain));
+    if (x) sessionLootForm(op, r.id, null, x);
+  });
+  root.querySelectorAll("[data-rs-lootedit]").forEach(b => b.onclick = () => {
+    const [x, r] = lootById(Number(b.dataset.rsLootedit));
+    if (x) sessionLootForm(op, r.id, x);
+  });
+  root.querySelectorAll("[data-rs-lootdel]").forEach(b => b.onclick = async () => {
+    const [x] = lootById(Number(b.dataset.rsLootdel));
+    if (!x || !(await confirmDialog(`${sessionLootLabel(x)} comes off the loot log. It's logged.`,
+        { title: "Delete this loot line?", confirmLabel: "Delete", danger: true }))) return;
+    try { drawSession(await sessionPost(op, `/loot/${x.id}`, null, "DELETE")); } catch (err) { sessionFail(err); }
   });
   if ($("rs-sale")) $("rs-sale").onclick = () => sessionSaleForm(op, "income");
   if ($("rs-expense")) $("rs-expense").onclick = () => sessionSaleForm(op, "expense");
@@ -18823,19 +19046,24 @@ function bindSession(op) {
 // the run boundaries as lines. Tapping a stretch opens a small editor (start /
 // end / delete); "+" on a row adds one someone forgot to tap. Every edit is
 // logged old → new, and shares re-derive (only unmarked payments re-plan).
+const TL_MIN_SPAN_S = 3600;
 function sessionTimelineHtml(op) {
   if (!op.stints || !op.stints.length) return "";
-  const t0 = op.started_at, t1 = op.ended_at || op.now, span = Math.max(60, t1 - t0);
-  const pct = t => `${(Math.min(Math.max(t, t0), t1) - t0) / span * 100}%`;
+  // The axis is at least an hour wide (§4.9.3): spanning only the session's
+  // age spread people added a minute apart across a third of the width.
+  const t0 = op.started_at, t1 = op.ended_at || op.now;
+  const span = Math.max(TL_MIN_SPAN_S, t1 - t0), tEnd = t0 + span;
+  const pct = t => `${(Math.min(Math.max(t, t0), tEnd) - t0) / span * 100}%`;
   const edit = op.can_manage && op.phase !== "closed";
   const lines = op.runs.slice(1).map(r => `<span class="rs-tl-line" style="left:${pct(r.started_at)}"></span>`).join("");
   const first = {};
   op.stints.forEach(x => { first[x.roster_id] = Math.min(first[x.roster_id] ?? Infinity, x.in_at); });
   const people = op.crew.filter(c => first[c.roster_id] != null).sort((a, b) => first[a.roster_id] - first[b.roster_id]);
-  // Hour ticks, at most ~8 of them.
-  const step = Math.max(1, Math.ceil(span / 3600 / 8)) * 3600;
+  // 15-minute ticks under two hours, then hourly ones (at most ~8).
+  const step = span <= 7200 ? 900 : Math.max(1, Math.ceil(span / 3600 / 8)) * 3600;
   const ticks = [];
-  for (let h = Math.ceil(t0 / 3600) * 3600; h <= t1; h += step) ticks.push(h);
+  for (let h = Math.ceil(t0 / step) * step; h <= tEnd; h += step) ticks.push(h);
+  const nowLine = !op.ended_at && t1 < tEnd ? `<span class="rs-tl-now" style="left:${pct(t1)}" title="now"></span>` : "";
   const runs = op.runs.map(r => {
     const w = ((r.ended_at || t1) - r.started_at) / span * 100;
     return `<span class="rs-tl-run" style="left:${pct(r.started_at)};width:${w}%" title="Run ${r.n}">#${r.n}</span>`;
@@ -18843,19 +19071,19 @@ function sessionTimelineHtml(op) {
   const row = c => {
     const bars = op.stints.filter(x => x.roster_id === c.roster_id).map(x => {
       const end = x.out_at ?? t1, w = Math.max(0.6, (end - x.in_at) / span * 100);
-      const label = `${c.name}: ${sessHM(x.in_at)}–${x.out_at ? sessHM(x.out_at) : "still on"}`;
+      const label = `${c.name}${c.guest ? " (guest)" : ""}: ${sessHM(x.in_at)}–${x.out_at ? sessHM(x.out_at) : "still on"}`;
       return edit
         ? `<button type="button" class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" data-rs-st="${x.id}" aria-label="${esc(label)}, edit" title="${esc(label)}"></button>`
         : `<span class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" title="${esc(label)}"></span>`;
     }).join("");
-    return `<div class="rs-tl-row"><span class="rs-tl-name">${esc(c.name)}</span><span class="rs-tl-track">${lines}${bars}</span>` +
+    return `<div class="rs-tl-row${c.guest ? " guest" : ""}"><span class="rs-tl-name"${c.guest ? ` title="${esc(c.name)} (guest, not in the app)"` : ""}>${esc(c.name)}${c.guest ? `<span class="sr-only"> (guest)</span>` : ""}</span><span class="rs-tl-track">${lines}${nowLine}${bars}</span>` +
       (edit ? `<button type="button" class="rs-tl-add" data-rs-stadd="${c.roster_id}" aria-label="Add a stretch for ${esc(c.name)}" title="Add a stretch">+</button>` : `<span></span>`) + `</div>`;
   };
   return `<details class="op-sub rs-tl"${op.phase === "live" ? "" : " open"}><summary class="ev-section-h">Timeline</summary>` +
     `<div class="rs-tl-scroll"><div class="rs-tl-grid">` +
     `<div class="rs-tl-row rs-tl-head"><span class="rs-tl-name"></span><span class="rs-tl-track">` +
       ticks.map(h => `<span class="rs-tl-tick" style="left:${pct(h)}">${esc(sessHM(h))}</span>`).join("") + `</span><span></span></div>` +
-    `<div class="rs-tl-row rs-tl-runs"><span class="rs-tl-name muted">runs</span><span class="rs-tl-track">${runs}</span><span></span></div>` +
+    `<div class="rs-tl-row rs-tl-runs"><span class="rs-tl-name muted">runs</span><span class="rs-tl-track">${runs}${nowLine}</span><span></span></div>` +
     people.map(row).join("") + `</div></div>` +
     (edit ? `<p class="muted rs-note">Tap a stretch to fix its times or delete it; + adds one someone forgot to tap.</p>` : "") +
     `<div id="rs-tl-edit"></div></details>`;

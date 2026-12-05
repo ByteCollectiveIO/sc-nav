@@ -7070,6 +7070,18 @@ def _round_exact(values: dict) -> dict:
     return floors
 
 
+def loot_carried_weights(lines: list[dict]) -> dict | None:
+    """How much each run carried, from the loot lines a sale sells (#51
+    §4.9.1): {run_id: total qty}. None when the lines don't share one unit
+    (32 SCU and 6 crates can't be added up), so the caller splits evenly."""
+    if not lines or len({str(x["unit"]) for x in lines}) != 1:
+        return None
+    out: dict = {}
+    for x in lines:
+        out[x["run_id"]] = out.get(x["run_id"], 0) + float(x["qty"])
+    return out if all(v > 0 for v in out.values()) else None
+
+
 def session_split(crews: dict, entries: list[dict]) -> dict:
     """The money of a repeat-runs session (docs/mission-profit-tracker.md
     §4.3/§4.5, #51 slice 2) — one list for the whole session, not one per run.
