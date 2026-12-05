@@ -2610,7 +2610,7 @@ class RepeatRunsApiTests(_RepeatRunsHarness):
         self.now += 300
         vex = self._person(self._tap(sid, "on", discord_id="2")["view"], "Vex")["roster_id"]
         self.now += 1500
-        self._tap(sid, "on", discord_id="3")         # 20 s before Run done: an edge, no share of #1
+        self._tap(sid, "on", discord_id="3")         # 20 s before Run done: an edge, not on #1
         self.now += 20
         r = self.client.post(f"/api/ops/{sid}/session/run-done")
         self.assertEqual(r.status_code, 200, r.text)
@@ -2618,7 +2618,7 @@ class RepeatRunsApiTests(_RepeatRunsHarness):
         r1, r2 = v["runs"]
         self.assertFalse(r1["current"]); self.assertTrue(r2["current"])
         shares = {c["name"]: c["share"] for c in r1["crew"]}
-        self.assertEqual(shares, {"Kestrel": 1, "Vex": 1, "Rook": 0})
+        self.assertEqual(shares, {"Kestrel": 1, "Vex": 1})
         self.assertEqual(r1["shares"], 2)
         self.assertEqual({c["name"]: c["attendance"] for c in r1["crew"]}["Vex"], "late")
         # Run #2 starts at the same instant with whoever is ON.

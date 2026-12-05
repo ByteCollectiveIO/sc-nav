@@ -6914,9 +6914,9 @@ def plan_op_transfers(balances: dict, order: list | None = None) -> list[dict]:
 # overlap it — never a roster someone builds. Times are epoch seconds.
 
 RUN_MIN_S = 120      # late / left-early LABEL threshold; also "a run this short is a mis-tap" at End session
-RUN_SHARE_S = 30     # on a run at least this long = one equal share of it (user's call 2026-12-05:
-                     # anyone present is paid; this only ignores the seconds someone is still
-                     # checked on after Run done, or tapped on just before it)
+RUN_EDGE_S = 30      # a stretch that only touches the first/last 30 s of a run as a Run done
+                     # carry-over isn't on that run at all (user's call 2026-12-05); anyone
+                     # else present gets a share, however short
 RUN_BOUNCE_S = 120   # back ON within this of going OFF joins the two stints (§4.2)
 RUN_SKEW_S = 60      # a tap stamped this far ahead of the server clock is allowed (clamped)
 
@@ -7020,25 +7020,37 @@ def check_stint(stints: list[dict], stint_id, in_at: float, out_at: float | None
 
 
 def run_crew(stints: list[dict], run_start: float, run_end: float,
-             min_s: float = RUN_MIN_S, share_s: float = RUN_SHARE_S) -> list[dict]:
+             min_s: float = RUN_MIN_S, edge_s: float = RUN_EDGE_S,
+             ended: bool = True) -> list[dict]:
     """Who was on a run, from the session's stints ({person_id, in_at,
     out_at}; out_at None = still on, counted up to `run_end`).
 
-    One row per person with any time on the run, in order of first arrival:
-    {person_id, seconds, share, attendance}. `share` is 1 for anyone present
-    on it (the org's equal split, §4.4): on at least `share_s`, which only
-    drops an edge overlap (still checked on a few seconds after Run done).
-    Checking in late doesn't cost a share; the leader adjusts stretches on
-    the timeline. A run SHORTER than `share_s` pays whoever was on for all
-    of it. `attendance`
-    is a LABEL for the record — present / late (first on more than min_s
-    after the start) / left_early (last off more than min_s before the
-    end) — and never changes the share. A person under the floor gets None."""
+    One row per person on the run, in order of first arrival: {person_id,
+    seconds, share, attendance}. Anyone present gets one equal share (the
+    org's split, §4.4), however short their time: a run logged after the
+    fact has everyone tapped on a few seconds apart (user's call
+    2026-12-05, session 18 on dev). Only EDGE slivers don't count, and a
+    person whose only time on the run is slivers isn't on it at all (not
+    listed): a stretch carried over from the run before and ended within
+    `edge_s` of this run's start (checked off right after Run done), or one
+    begun within `edge_s` of this run's end, well after its start, that
+    carries on past it (tapped on just before Run done: they're on the
+    next run). The second needs `ended` (the current run has no end yet).
+    `attendance` is a LABEL for the record: present / late (first on more
+    than min_s after the start) / left_early (last off more than min_s
+    before the end); it never changes the share."""
     per: dict = {}
     for s in stints or []:
-        a = max(float(s["in_at"]), run_start)
-        b = min(float(s["out_at"]) if s.get("out_at") is not None else run_end, run_end)
+        tin = float(s["in_at"])
+        tout = float(s["out_at"]) if s.get("out_at") is not None else None
+        a = max(tin, run_start)
+        b = min(tout if tout is not None else run_end, run_end)
         if b <= a:
+            continue
+        carried_off = tin < run_start and tout is not None and tout <= run_start + edge_s
+        joined_at_end = (ended and tin >= run_end - edge_s and tin > run_start + edge_s
+                         and (tout is None or tout >= run_end))
+        if carried_off or joined_at_end:
             continue
         p = per.setdefault(s["person_id"], {"person_id": s["person_id"], "seconds": 0.0,
                                             "first": a, "last": b})
@@ -7046,20 +7058,15 @@ def run_crew(stints: list[dict], run_start: float, run_end: float,
         p["first"] = min(p["first"], a)
         p["last"] = max(p["last"], b)
     out = []
-    length = max(0.0, run_end - run_start)
-    floor = share_s if length >= share_s else max(1.0, length - 1)   # 1 s slack: taps round
     for p in sorted(per.values(), key=lambda p: (p["first"], str(p["person_id"]))):
-        share = 1 if p["seconds"] >= floor else 0
-        if not share:
-            att = None
-        elif p["first"] > run_start + min_s:
+        if p["first"] > run_start + min_s:
             att = "late"
         elif p["last"] < run_end - min_s:
             att = "left_early"
         else:
             att = "present"
         out.append({"person_id": p["person_id"], "seconds": int(round(p["seconds"])),
-                    "share": share, "attendance": att})
+                    "share": 1, "attendance": att})
     return out
 
 

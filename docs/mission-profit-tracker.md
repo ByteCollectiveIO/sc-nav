@@ -703,6 +703,16 @@ Slice 4 (proof + receipts):
   undisputed, pings its recipient once (`nudged_at` claim; `_mentions`
   honors the ping opt-out). Sessions only; Ops payments aren't nudged.
 
+Edges only (2026-12-05, user's call, session 18 on dev): the 30 s floor
+went. Anyone present on a run gets a share however short (a run logged
+after the fact has everyone tapped on seconds apart). `nav_core.run_crew`
+drops only edge slivers, and a person whose only time is slivers isn't
+listed on that run: a stretch carried over and ended within `RUN_EDGE_S`
+(30 s) of the run's start, or begun within 30 s of an ENDED run's end (and
+more than 30 s after its start) that carries on past it. The loot form's
+item field uses the shared catalog picker; a typed name matching a list
+item (any case) snaps to it, anything else saves as typed with a hint.
+
 Typed payouts (2026-12-05, user's call: "the owner should also be able to
 just modify the values", the timeline stays the precise way):
 

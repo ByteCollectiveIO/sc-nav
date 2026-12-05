@@ -71,7 +71,9 @@ and click `Start`. You're on, and run 1 is going.
   **Undo** reverses it, **Earlier…** moves it back 5, 15, 30 or 60 minutes
   (or to an exact time) when you tapped late. Back on within 2 minutes of
   going off counts as one stretch, so a disconnect costs nothing.
-- **Log loot** as you pick it up: how much (SCU or pieces), what it is and
+- **Log loot** as you pick it up: how much (SCU or pieces), what it is (type
+  and pick from the org's item list, the same one inventory and goals use;
+  a name that isn't on it still saves as typed) and
   whose ship it's in, with an optional note. There's no price; that comes
   with the sale. The form remembers the last item and ship, so logging more
   of the same is one number, and **Same again** on the newest line repeats
@@ -82,9 +84,11 @@ and click `Start`. You're on, and run 1 is going.
   state and the tag says it (sold, part sold, unsold, no take); runs with
   something left to sell open by themselves. Each shows who was on and its loot. An earlier
   run has its own **Log loot on #N**. Everyone on a run gets one equal
-  share of it, late or not; only someone still checked on for a few seconds
-  after **Run done** (under 30 s) doesn't. Fix anyone's time on the
-  **Timeline**. "Joined late" and "left early" are labels only.
+  share of it, however short their time, so a run logged after the fact
+  pays everyone you tapped on. Only a Run done edge doesn't count: someone
+  carried over and checked off within 30 s of the new run's start, or
+  tapped on in the last 30 s before Run done, isn't on that run at all.
+  Fix anyone's time on the **Timeline**. "Joined late" and "left early" are labels only.
   A run that earned nothing (a wipe) gets **No take**. A run that shouldn't
   be one (a mis-tapped Run done) can be deleted with **Delete run…**: its
   time goes to the run before it (run #1's to #2), shares are worked out
