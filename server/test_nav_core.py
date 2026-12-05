@@ -9042,6 +9042,35 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
             far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.AFTER_SECOND_PATCH]
             self.assertGreater(math.dist(far[1], far[0]), 0.5, wrong)
 
+    # (unix time, x, y, z): the anchor for the open question above, whether the
+    # rotation PHASE survives a patch. Every parked-ship set so far sits at a
+    # spot the next reset took away. This one can be found again: Covalex Main
+    # Site J6IT41 (as Game.log spells it; location_ht_a_logistics_xl_hub_002),
+    # build 13359551, 2026-12-05 15:19 UTC, clock-corrected. First the ship on
+    # the site, then on foot wedged into the front left corner of the guild
+    # hall's side entrance. After a patch, stand in that corner and compare:
+    # z (662,040.8 m) and the distance from the spin axis (749.530 km) do not
+    # depend on time, so they say whether it is the same corner; the body-local
+    # point then says whether the phase moved. At 41.45 N the ground moves
+    # 0.53 km/s, so one reading is good to ~50 m against a 4,710 km circle.
+    ANCHOR_SHIP = (1796483948.275, 6468922770.568325, -3793802246.122333, 662015.151545)
+    ANCHOR_FOOT = (1796484039.871, 6468883512.445232, -3793830384.288086, 662040.844492)
+
+    def test_the_phase_anchor_is_one_place_on_the_ground(self):
+        local = []
+        for t, *pos in (self.ANCHOR_SHIP, self.ANCHOR_FOOT):
+            self.assertEqual(nav_core.detect_container(NAV, pos).name, "Nyx1")
+            r_km = math.dist(pos, self.c.pos) / 1000.0
+            self.assertAlmostEqual(r_km, 1000.05, delta=0.05)     # low ground
+            local.append(nav_core.global_to_local_km(self.c, pos, t))
+        # 92 s apart the two fixes are 48 km apart in the system frame and
+        # 39 m apart on the ground: pad to doorway.
+        self.assertLess(math.dist(local[1], local[0]), 0.1)
+        span_km = math.dist(self.ANCHOR_SHIP[1:], self.ANCHOR_FOOT[1:]) / 1000.0
+        self.assertGreater(span_km, 40)
+        for got, want in zip(local[1], (-212.650, 718.732, 662.041)):
+            self.assertAlmostEqual(got, want, delta=0.01)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
