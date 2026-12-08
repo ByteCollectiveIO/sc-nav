@@ -1200,6 +1200,7 @@ def init(db_path) -> None:
         _ensure_column("intel_entries", "locked_at", "TEXT")
         _ensure_column("intel_entries", "locked_by", "TEXT")
         _init_intel_search()
+        _migrate_nyx1_frame()
 
 
 def _init_intel_search() -> None:
@@ -1322,6 +1323,51 @@ def _merge_handle_rows(from_player_id: int, into_player_id: int,
     counts["handles"] = _conn.execute(
         "DELETE FROM handles WHERE player_id=?", (from_player_id,)).rowcount
     return counts
+
+
+# Nyx I's rotation offset (poi/containers.json RotationAdjustmentX), degrees.
+# Until 2026-12 the record carried 0: our own zero, measured before anyone knew
+# the game's surface frame. The 5.0 game files then gave a planet-local position
+# for a site we had stood on (Covalex Main Site J6IT41), which puts the game's
+# frame 117.38 degrees of longitude from ours; with this offset our fixes land
+# ~50 m from that site. A body-local point saved under the old zero is the same
+# place under the new one after turning it by MINUS this angle about z.
+NYX1_FRAME_OFFSET_DEG = 117.37874734
+_NYX1_FRAME_FLAG = "nyx1_frame_offset"
+
+
+def _migrate_nyx1_frame() -> None:
+    """Turn stored Nyx I body-local points into the game's surface frame.
+
+    Runs once (meta flag), in the release that also changes the container
+    record, so a row is converted exactly when the frame it was saved in stops
+    being the one the server computes in. Only `local_km` and `longitude` move:
+    latitude, height and distance from the centre don't depend on the zero.
+    A fresh DB has no rows and just takes the flag."""
+    if _conn.execute("SELECT 1 FROM meta WHERE key=?", (_NYX1_FRAME_FLAG,)).fetchone():
+        return
+    a = math.radians(-NYX1_FRAME_OFFSET_DEG)
+    cos_a, sin_a = math.cos(a), math.sin(a)
+    for table in ("custom_pois", "observations"):
+        rows = _conn.execute(
+            f"SELECT id, local_km FROM {table} WHERE system='Nyx' "
+            "AND lower(container)='nyx1' AND local_km IS NOT NULL").fetchall()
+        for r in rows:
+            try:
+                x, y, z = (float(v) for v in json.loads(r["local_km"]))
+            except (TypeError, ValueError):
+                continue
+            nx, ny = x * cos_a - y * sin_a, x * sin_a + y * cos_a
+            # same convention as nav_core.latlon_from_local
+            lon = math.degrees(math.atan2(ny, nx)) % 360.0 - 180.0
+            _conn.execute(
+                f"UPDATE {table} SET local_km=?, longitude=? WHERE id=?",
+                (json.dumps([nx, ny, z]), lon, r["id"]))
+        if rows:
+            print(f"[sc-nav] Nyx I frame: turned {len(rows)} {table} row(s) "
+                  f"by -{NYX1_FRAME_OFFSET_DEG} deg")
+    _conn.execute("INSERT OR REPLACE INTO meta (key,value) VALUES (?,?)",
+                  (_NYX1_FRAME_FLAG, str(NYX1_FRAME_OFFSET_DEG)))
 
 
 def _migrate_inventory_allocations() -> None:

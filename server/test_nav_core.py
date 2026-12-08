@@ -8884,10 +8884,12 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
     build 13284307 on 2026-11-28 UTC. These are those readings; a container
     re-sync that brings the placeholder back fails here.
 
-    The rotation PHASE is our own zero: RotationAdjustmentX is not the game's
-    (its surface frame is unknown), so body-local coordinates are
-    self-consistent but will not match datamined planet-local ones. That zero
-    has held across one patch and wipe (the anchor tests at the end)."""
+    The rotation PHASE started as our own zero (RotationAdjustmentX 0). The
+    5.0 game files hold no offset, but they do hold planet-local positions for
+    the named sites, and one we stood on fixes it: 117.37874734 degrees, the
+    figure starmap.space also carries. Body-local coordinates now match the
+    datamined planet-local ones, and the phase has held across one patch and
+    wipe (the anchor tests at the end)."""
 
     # (unix time, x, y, z): one player standing still on the surface.
     STATIONARY = [
@@ -9072,8 +9074,29 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
         self.assertLess(math.dist(local[1], local[0]), 0.1)
         span_km = math.dist(self.ANCHOR_SHIP[1:], self.ANCHOR_FOOT[1:]) / 1000.0
         self.assertGreater(span_km, 40)
-        for got, want in zip(local[1], (-212.650, 718.732, 662.041)):
+        for got, want in zip(local[1], (736.015, -141.693, 662.041)):
             self.assertAlmostEqual(got, want, delta=0.01)
+
+    # Planet-local metres of the same site in the game's own files: nyx1.socpak
+    # from the 5.0 PTU Data.p4k (build 13371922), the location's pos composed
+    # down sector > cluster > location ("Eastern Expanse" > "Winter Junction" >
+    # "Covalex Main Site J6IT41"). This is the site's origin, not the corner.
+    COVALEX_SITE_GAME_M = (736003.3402259353, -141744.75652262787, 662039.980449011)
+
+    def test_body_local_is_the_games_surface_frame(self):
+        # The record's rotation offset is what makes these agree. With the old
+        # zero the anchor sat 1,281 km (117.38 degrees of longitude) from the
+        # site; with it the ship on the site is 72 m from the origin and the
+        # corner 53 m, on a hub hundreds of metres across. A re-sync or edit
+        # that drops the offset fails here.
+        self.assertAlmostEqual(self.c.rotation_adjustment, 117.37874734, places=6)
+        site_km = [v / 1000.0 for v in self.COVALEX_SITE_GAME_M]
+        for t, *pos in (self.ANCHOR_SHIP, self.ANCHOR_FOOT, self.ANCHOR_FOOT_AFTER_WIPE):
+            got = nav_core.global_to_local_km(self.c, pos, t)
+            self.assertLess(math.dist(got, site_km), 0.1, got)
+        zero = dataclasses.replace(self.c, rotation_adjustment=0.0)
+        old = nav_core.global_to_local_km(zero, self.ANCHOR_FOOT[1:], self.ANCHOR_FOOT[0])
+        self.assertGreater(math.dist(old, site_km), 1000)
 
     # (unix time, x, y, z): the same corner, stood in again after the patch to
     # build 13371922, which wiped (shard ptu_use1b_13371922_020, 2026-12-08

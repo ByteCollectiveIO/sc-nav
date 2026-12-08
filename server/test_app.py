@@ -31,6 +31,7 @@ import asyncio
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -5898,6 +5899,54 @@ class InventoryLotKeyMigrationTests(unittest.TestCase):
             db._conn.execute("DELETE FROM inventory")
             db._migrate_inventory_lot_key()
             self.assertTrue(has_index())
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+class Nyx1FrameMigrationTests(unittest.TestCase):
+    """Nyx I's record gained the game's rotation offset; points saved under the
+    old zero are turned once so they stay the same place on the ground."""
+
+    def test_stored_nyx1_points_are_turned_once_and_others_left_alone(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        try:
+            db.init(Path(tmp.name))
+            flag = lambda: db._conn.execute(
+                "SELECT value FROM meta WHERE key='nyx1_frame_offset'").fetchone()
+            self.assertIsNotNone(flag())            # fresh DB: nothing to turn
+            db._conn.execute("DELETE FROM meta WHERE key='nyx1_frame_offset'")
+            # the anchor corner as the old zero stored it
+            old = [-212.65009105294513, 718.7315669534216, 662.0408444919999]
+            ins = ("INSERT INTO {} (id, system, container, local_km, latitude, longitude{}) "
+                   "VALUES (?,?,?,?,?,?{})")
+            for pid, system, container in ((1, "Nyx", "Nyx1"), (2, "Nyx", "Delamar"),
+                                           (3, "Stanton", "Hurston")):
+                db._conn.execute(ins.format("custom_pois", "", ""),
+                                 (pid, system, container, json.dumps(old), 41.45, -73.52))
+            db._conn.execute(ins.format("observations", ", category", ",?"),
+                             (1, "Nyx", "Nyx1", json.dumps(old), 41.45, -73.52, "ore"))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                db._migrate_nyx1_frame()
+                db._migrate_nyx1_frame()            # second boot: flag set, no-op
+            self.assertIn("turned 1 custom_pois", out.getvalue())
+            self.assertEqual(out.getvalue().count("custom_pois"), 1)
+            row = lambda t, i: db._conn.execute(
+                f"SELECT local_km, latitude, longitude FROM {t} WHERE id=?", (i,)).fetchone()
+            c = app.nav.containers[("Nyx", "Nyx1")]
+            # what the server now computes for the same fix
+            want = app.nav_core.global_to_local_km(
+                c, (6468883512.445232, -3793830384.288086, 662040.844492), 1796484039.871)
+            for table in ("custom_pois", "observations"):
+                r = row(table, 1)
+                got = json.loads(r["local_km"])
+                self.assertLess(math.dist(got, want), 0.001, table)
+                lat, lon, _ = app.nav_core.latlon_from_local(got)
+                self.assertAlmostEqual(r["longitude"], lon, places=6)
+                self.assertAlmostEqual(r["latitude"], 41.45)
+                self.assertAlmostEqual(lat, 41.45, delta=0.01)
+            for pid in (2, 3):                      # other bodies untouched
+                self.assertEqual(json.loads(row("custom_pois", pid)["local_km"]), old)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
 
