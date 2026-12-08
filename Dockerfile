@@ -19,7 +19,7 @@ COPY poi/ /data/
 ENV SC_NAV_DATA=/data
 
 # Static, code-versioned reference data (#27 quantum, #25 blueprints, #28
-# locations). Also bundled INTO the code dir (/app) — not just /data — because
+# locations + game-file locations). Also bundled INTO the code dir (/app) — not just /data — because
 # /data is a named volume that shadows the image's seed and is only populated
 # on the volume's first creation, so files added in a later release never reach
 # an existing volume. app.load_quantum()/load_blueprints()/
@@ -28,7 +28,7 @@ ENV SC_NAV_DATA=/data
 # ghost-anchor recovery) are code-bundled too: existing /data volumes hold a
 # stale pre-vendoring fetch cache that the code-dir copy must shadow
 # (app._static_feed / app.load_shipped_containers read code-dir first).
-COPY poi/quantum_drives.json poi/quantum_profiles.json poi/blueprints.json poi/locations.json poi/containers.json poi/poi.json poi/container_tombstones.json ./
+COPY poi/quantum_drives.json poi/quantum_profiles.json poi/blueprints.json poi/locations.json poi/gamefile_locations.json poi/containers.json poi/poi.json poi/container_tombstones.json ./
 
 # The Strata RS sync tool (not committed data — the tool). The server runs it at
 # startup when STRATA_API_KEY is set, writing ore_signatures.json to the data

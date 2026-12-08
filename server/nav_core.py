@@ -426,8 +426,13 @@ def correct_wiki_qt_valid(locations: list[dict]) -> int:
     return n
 
 
-def add_wiki_pois(nav: NavData, locations: list[dict]) -> int:
+def add_wiki_pois(nav: NavData, locations: list[dict], source: str = "wiki") -> int:
     """Import wiki-catalog locations into nav.pois as routable POIs (#28a).
+
+    Also loads the game-file catalog (poi/gamefile_locations.json, records of
+    the same shape from tools/sync_gamefile_locations.py) with
+    source="gamefile"; call it after the wiki one so the wiki record wins a
+    shared name.
 
     Dedup is by (system, token-set name) against everything already loaded —
     starmap POIs, containers, synthesized stations — with the incumbent
@@ -463,7 +468,7 @@ def add_wiki_pois(nav: NavData, locations: list[dict]) -> int:
             global_m=tuple(glob) if glob else None,
             latitude=None, longitude=None, height_m=None,
             qt_marker=bool(rec.get("qt_valid")),
-            source="wiki",
+            source=source,
             arrival_radius_m=rec.get("arrival_m"),
         )
         added += 1

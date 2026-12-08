@@ -395,7 +395,21 @@ the as-built layer between them and the code.
   `#app-art-panel`/`renderAppArt`/`uploadAppArt`/`resetAppArt`/`noteAppArt` reads
   its built-in thumbnails off the chooser markup so the two can't drift. POI-catalog
   toggles in `/api/settings`: `starmap_pois_enabled` + `wiki_pois_enabled` (#28,
-  both default OFF, flip → `_rebuild_nav`). **Scheduled UEX feed refresh
+  both default OFF, flip → `_rebuild_nav`). **Game-file catalog (2026-12-07):**
+  `poi/gamefile_locations.json` = 1,393 Nyx I surface sites read from the game's
+  own object container (`nyx1.socpak` in Data.p4k, 5.0 PTU build 13371922) by
+  `tools/sync_gamefile_locations.py`; neither starmap.space nor the wiki lists
+  them. Records are wiki-shaped and load through `add_wiki_pois(source="gamefile")`
+  AFTER the wiki catalog, under `wiki_pois_enabled` (no third toggle). Of 1,794
+  location templates in the file the tool drops 329 "Unoccupied Territory"
+  placeholders and 72 nameless sectors/clusters; a repeated display name
+  ("Campsite" ×236) is numbered because the importer dedups by name; unnamed
+  sites are labelled from their template ("Meteorite Site 031"). None is marked
+  QT-valid (the file doesn't say). The positions are only right because the Nyx I
+  record carries the game's rotation offset (117.37874734°, found by matching
+  Covalex Main Site J6IT41 to fixes taken standing on it) and the game's centre;
+  the OM radius stays our measured 1,435.5 km (user call: not starmap.space's
+  1,439.6). Re-run the tool per patch: extraction steps are in its docstring. **Scheduled UEX feed refresh
   (#33):** `feed_refresh_h` org setting (default 6h, HARD 2h floor
   `_FEED_REFRESH_FLOOR_H` — POST rejects <2, reader clamps up; 0 = off) drives
   `feed_refresh_loop()` (startup task, re-reads setting per 5-min tick, OFFLINE

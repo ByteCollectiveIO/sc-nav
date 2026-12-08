@@ -5561,6 +5561,61 @@ class WikiCatalogArtifactTests(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)))
 
 
+class GamefileLocationTests(unittest.TestCase):
+    """poi/gamefile_locations.json: Nyx I's surface sites, read from the game's
+    object container by tools/sync_gamefile_locations.py. The file is in the
+    body-local frame the server computes in, which is what the first test
+    holds it to."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        cls.records = json.loads(
+            (DATA_DIR / "gamefile_locations.json").read_text(encoding="utf-8"))["locations"]
+
+    def test_a_site_we_stood_on_is_where_the_fixes_put_it(self):
+        # Covalex Main Site J6IT41 against the three fixes taken there (ship on
+        # the site, then a corner of the guild hall, before and after a wipe).
+        site = next(r for r in self.records if r["name"] == "Covalex Main Site J6IT41")
+        self.assertEqual((site["system"], site["container"]), ("Nyx", "Nyx1"))
+        c = NAV.containers[("Nyx", "Nyx1")]
+        K = Nyx1MeasuredRecordTests
+        for t, *pos in (K.ANCHOR_SHIP, K.ANCHOR_FOOT, K.ANCHOR_FOOT_AFTER_WIPE):
+            got = nav_core.global_to_local_km(c, pos, t)
+            self.assertLess(math.dist(got, site["local_km"]), 0.1, got)
+
+    def test_every_record_sits_on_the_planet_under_its_own_name(self):
+        c = NAV.containers[("Nyx", "Nyx1")]
+        self.assertGreater(len(self.records), 1300)
+        for r in self.records:
+            self.assertIn((r["system"], r["container"]), NAV.containers, r["name"])
+            # ground runs from the 1,000 km datum to ~6 km above it
+            r_km = math.dist(r["local_km"], (0, 0, 0))
+            self.assertAlmostEqual(r_km, c.body_radius / 1000.0 + 3.0, delta=3.5, msg=r["name"])
+            self.assertNotEqual(r["name"], "Unoccupied Territory")
+        # the importer dedups by name key: a repeat would silently drop a site
+        keys = [(r["system"], nav_core.wiki_name_key(r["name"])) for r in self.records]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(len({r["uuid"] for r in self.records}), len(self.records))
+
+    def test_import_adds_them_as_gamefile_pois_on_the_body(self):
+        import json
+        nav = load_data(DATA_DIR)
+        wiki = json.loads((DATA_DIR / "locations.json").read_text())["locations"]
+        nav_core.add_wiki_pois(nav, wiki)
+        added = nav_core.add_wiki_pois(nav, self.records, source="gamefile")
+        got = [p for p in nav.pois.values() if p.source == "gamefile"]
+        self.assertEqual(added, len(got))
+        self.assertGreater(added, 1300)
+        site = next(p for p in got if p.name == "Covalex Main Site J6IT41")
+        self.assertEqual(site.container_name, "Nyx1")
+        self.assertEqual(site.type, "Logistics Site")
+        self.assertFalse(site.qt_marker)
+        self.assertGreaterEqual(site.id, nav_core.WIKI_POI_START)
+        # a second pass adds nothing
+        self.assertEqual(nav_core.add_wiki_pois(nav, self.records, source="gamefile"), 0)
+
+
 class WikiPoiImportTests(unittest.TestCase):
     """Backlog #28a/b — wiki-catalog POI import (dedup, id namespace, frames)
     and the always-on arrival-radius enrichment, against the real artifacts."""
