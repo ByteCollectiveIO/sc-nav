@@ -8966,10 +8966,13 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
     def test_a_parked_ship_stays_put_over_a_day(self):
         # The long baseline pins the period: the 070 readings fit 8,928.06 s (2.48002 h),
         # so the round 2.48 h holds. The readings scatter up to ~1.5 s against
-        # each other (more than the ~0.3 s clipboard clock; cause unknown),
-        # which is 1.1 km of surface, hence 1.5 km. The first two readings
-        # alone say 2.48023 h, which the next morning's put 3.7 km out: don't
-        # refine the period from one pair.
+        # each other (more than the ~0.3 s clipboard clock), which is 1.1 km of
+        # surface, hence 1.5 km. The likely cause is the PC clock: these stamps
+        # are uncorrected, and the same PC was later measured drifting 0.02 s
+        # to 3.0 s in two days; the clock-corrected sets below scatter ~0.1 s
+        # and fit 8,928.00 s. The first two readings alone say 2.48023 h,
+        # which the next morning's put 3.7 km out: don't refine the period
+        # from one pair.
         local = [nav_core.global_to_local_km(self.c, f[1:], f[0]) for f in self.PARKED]
         for got in local[1:]:
             self.assertLess(math.dist(got, local[0]), 1.5, got)
