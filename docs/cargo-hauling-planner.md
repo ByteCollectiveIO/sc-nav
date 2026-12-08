@@ -319,6 +319,44 @@ contract-manager screen** (screenshot → parse manifest) — brittle across UI
 patches and a project in its own right, so it's a clearly-deferred future spike,
 not v1.
 
+### Run clock → measured run time → calibrated estimates (2026-12)
+
+**Problem (tester report, 2026-12):** the planned run time is about **half** the
+real time on multi-stop runs. The model is nominal: per jump 30 s + distance at
+179,000 km/s (+300 s a gate), plus a flat `STOP_DWELL_S` = 120 s a stop. It has
+no landing/ATC/hangar/elevator time, no armistice exit, no atmospheric
+descent/ascent for surface stops, no QT acceleration (short hops are much
+slower than cruise speed implies), and loading alone measured
+~85 s + 0.33 s/SCU (auto-load; docs/trade-transaction-capture.md §6). Worse, every
+completed run FROZE that estimate as its time, so history TIME, aUEC/hour, the
+hauling leaderboard and record pings all ran ~2× optimistic.
+
+**Built (capture + honest stats):**
+- **Run clock** in run mode: ▶ Start clock (as you undock), ⏸ Pause / ▶ Resume,
+  stopped by the last delivery. `run.clock.segments`; PATCH
+  `/api/route/run {clock: start|pause}`.
+- **Per-stop stamps:** `stops[k].arrived_at` (first fix inside the arrival
+  radius; needs the watcher) and `stops[k].done_at` (cursor passed). Together
+  they split a run into flight vs time at a stop.
+- A timed run stores `actual_time_s`; `nav_core.run_time_s` makes it THE run
+  time in every stat. Untimed runs keep the estimate. A clock that ran under
+  max(2 min, ¼ of the estimate) doesn't count (`run_clock_counts`): that's a
+  clock started late, and it would otherwise post a bogus aUEC/hour record.
+- History shows each timed run's real vs planned time, and the median
+  clocked ÷ estimated ratio over timed runs (`run_time_ratio`).
+
+**Next, once ~10–20 timed runs exist (user call: no stopgap constant before
+data):** fit from the stamps, medians throughout (AFK pilots are in the sample):
+1. time at a stop = `done_at − arrived_at`, by stop kind (station / surface
+   outpost / city; `nav_core` stop kinds from #34) and SCU moved;
+2. flight time = `arrived_at(k) − done_at(k−1)` against the leg's distance,
+   `via_planet` and gate flags → an effective speed + per-jump overhead;
+3. replace the nominal constants for DISPLAY in the cargo planner, labelled
+   "calibrated from N timed runs". The cargo solver orders by distance, so this
+   never re-orders a route. The TRADE solver ranks by per-hour, and its rule
+   ("don't wire unmeasured dwell into ranking") stands until the fit is
+   reviewed against real data.
+
 ---
 
 ## Persistence (DB)

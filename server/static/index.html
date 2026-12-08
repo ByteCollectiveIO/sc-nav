@@ -2310,6 +2310,10 @@
   .poi-pick { position: relative; flex: 1; min-width: 150px; display: flex; }
   .poi-pick .ti { width: 100%; }
   .poi-pick.picked .ti { border-color: var(--good); }
+  /* Strict planner field holding text that names no known location. Beats
+     input.ti:focus too — the refusal focuses the field it's about. */
+  .poi-pick input.ti[aria-invalid="true"], .poi-pick input.ti[aria-invalid="true"]:focus {
+    border-color: var(--bad); outline: 1px solid var(--bad); }
   .poi-drop { position: absolute; top: 100%; left: 0; right: 0; z-index: 20;
     background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
     margin-top: 2px; max-height: 240px; overflow-y: auto; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
@@ -2378,6 +2382,11 @@
   #run-abandon:hover { border-color: var(--bad); }
   .run-onboard { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; font-size: 13px; }
   .run-onboard b { color: var(--accent); }
+  /* Run clock: real run time vs the planner's estimate (feeds stats + calibration). */
+  .run-clock { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 4px; font-size: 13px; }
+  .run-clock .t { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+  .run-clock.running .t { color: var(--accent); }
+  .run-clock .hint { font-size: 12px; }
   .run-bar { flex: 1; height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden;
     border: 1px solid var(--border); }
   .run-bar-fill { height: 100%; background: var(--accent); transition: width .25s; }
@@ -3173,6 +3182,217 @@
     gap: 8px; flex-wrap: wrap; }
   .ev-op-line a { color: var(--accent); }
   .op-quick-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  /* "Start an op": one question picks the kind (#51) */
+  .op-q-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin: 10px 0; }
+  .op-q-mode { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px 12px; cursor: pointer; font-size: 13px; }
+  .op-q-mode:has(input:checked) { border-color: var(--accent); }
+  .op-q-mode input { margin-top: 3px; accent-color: var(--accent); }
+  .op-q-mode > span { display: flex; flex-direction: column; gap: 2px; }
+  .op-q-mode .muted { font-size: 12px; }
+  /* ---- repeat runs session: crew board (#51) ---- */
+  .rs-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+  .rs-head .ev-chip { margin-right: 6px; }
+  .rs-run-now { font-size: 15px; font-weight: 700; letter-spacing: 1px; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .rs-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+  .rs-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px;
+    border: 1px solid var(--border); border-radius: 18px; background: var(--panel2); color: var(--dim);
+    font: inherit; font-size: 13px; }
+  button.rs-chip { cursor: pointer; }
+  button.rs-chip:hover:not(:disabled) { border-color: var(--accent); }
+  .rs-chip.on { color: var(--text); border-color: var(--good); }
+  .rs-chip.on .rs-dot { color: var(--good); }
+  .rs-chip.me { font-weight: 600; }
+  .rs-chip.guest { border-style: dashed; border-color: var(--barter); }
+  .rs-chip.guest.on { border-color: var(--barter); }
+  .op-tag.rs-guest-tag { color: var(--barter); border-color: var(--barter); font-weight: normal; }
+  .rs-t { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .rs-add { max-width: 420px; margin: 4px 0 14px; }
+  .rs-acts { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 6px 0 14px; }
+  .rs-acts .muted { font-size: 12px; }
+  .rs-big { min-height: 40px; padding: 8px 22px; }
+  .rs-run { border-top: 1px solid var(--border); padding: 8px 0; }
+  .rs-run summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; cursor: pointer; font-size: 13px; }
+  .rs-run-n { font-weight: 700; min-width: 2.2em; }
+  .rs-state { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 3px; padding: 1px 6px; }
+  .rs-state.sold { color: var(--good); border-color: var(--good); }
+  .rs-state.part { color: var(--warn); border-color: var(--warn); }
+  .rs-sale { margin: 4px 0 12px; }
+  .rs-sale .op-quick-row .ti[type=number] { flex: 1; min-width: 140px; }
+  .rs-s-lab { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); }
+  .rs-s-lab select { min-width: 140px; }
+  .rs-s-runs { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px 8px; margin: 10px 0 4px;
+    display: flex; flex-wrap: wrap; gap: 6px 18px; }
+  .rs-s-runs legend { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--dim); padding: 0 4px; }
+  .rs-s-run { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+  .rs-s-run input[type=checkbox] { accent-color: var(--accent); }
+  .rs-s-part { width: 120px; padding: 4px 8px; }
+  #rs-s-note { width: 100%; margin: 6px 0 2px; }
+  .rs-run-body { padding: 6px 0 2px 2.2em; }
+  .rs-run-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+  .rs-note { font-size: 12px; margin-top: 10px; }
+  .rs-end { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+  .rs-end .muted { font-size: 12px; }
+  .op-t-opt { color: var(--dim); }
+  .rs-paybtn { margin-left: 4px; padding: 0 6px; color: var(--dim); }
+  .rs-fixed { margin-left: 4px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent);
+    border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; }
+  .rs-payedit { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+  .rs-pay-in { width: 120px; text-align: right; }
+  .rs-pay-err { display: block; color: var(--bad); font-size: 12px; text-align: right; }
+  .rs-pay-err:empty { display: none; }
+  .rs-pay-other { width: auto; margin-left: 8px; padding: 3px 6px; font-size: 12px; }
+  /* The session page is four panels on the hull, not one surface (2026-12-05
+     critique): THIS RUN (accent edge = live) · RUNS · MONEY · RECORD. */
+  .rs { display: flex; flex-direction: column; gap: 18px; }
+  .rs-sec { padding: 14px 16px 16px; }
+  .rs-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rs-h { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--text); }
+  .rs-live { border-color: var(--accent); }
+  .rs-live .rs-h { color: var(--accent); }
+  .rs-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+  .rs-sub-h { font-size: 11px; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin: 16px 0 6px; }
+  .rs-loot-h { margin-top: 16px; }
+  .rs-loot-h .rs-sub-h { margin: 0; }
+  .rs-live .rs-loot-list { margin-top: 8px; }
+  .rs-note-top { margin: 2px 0 0; }
+  .rs-undo-line { font-size: 12px; margin: 14px 0 0; }
+  .rs-link { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer;
+    text-decoration: underline; text-underline-offset: 3px; }
+  .rs-link:hover { color: var(--text); }
+  .rs-nw { white-space: nowrap; }
+  .rs-you { margin-top: 12px; }
+  .rs-you .readout .value, .rs-you .readout.primary .value { font-size: 30px; }
+  #rs-money .rs-money-ro { margin: 10px 0 12px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+  #rs-money .rs-money-ro .value { font-size: 26px; }
+  .rs-chip-x { margin-left: 2px; padding-left: 8px; border-left: 1px solid var(--border); color: var(--dim); font-size: 12px; line-height: 1; }
+  .rs-chip.tap:hover .rs-chip-x, .rs-chip.tap:focus-visible .rs-chip-x { color: var(--text); }
+  .rs-chip.on.tap:hover .rs-chip-x, .rs-chip.on.tap:focus-visible .rs-chip-x { color: var(--bad); }
+  /* Run cards: a raised card per run; the number carries the state's colour
+     and the tag says it in words (colour is never the only signal). */
+  .rs-cards { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  .rs-run.rs-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 0 12px; }
+  .rs-card > summary { list-style: none; padding: 8px 0; min-height: 40px; }
+  .rs-card > summary::-webkit-details-marker { display: none; }
+  .rs-card > summary::after { content: "▸"; margin-left: auto; color: var(--dim); }
+  .rs-card[open] > summary::after { content: "▾"; }
+  .rs-card[open] > summary { border-bottom: 1px solid var(--border); }
+  .rs-card .rs-run-n { font-size: 20px; min-width: 1.8em; font-variant-numeric: tabular-nums; }
+  .rs-card.s-sold .rs-run-n { color: var(--good); }
+  .rs-card.s-part .rs-run-n { color: var(--warn); }
+  .rs-card.s-notake .rs-run-n { color: var(--dim); text-decoration: line-through; }
+  .rs-card .rs-run-meta { font-size: 12px; }
+  .rs-card .rs-run-body { padding: 8px 0 12px; }
+  .rs-rec > .op-sub:first-of-type { border-top: 0; margin-top: 6px; }
+  .rs-narrow { display: none; }
+  .rs-loot-list { list-style: none; margin: 0 0 6px; padding: 0; }
+  .rs-loot-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
+  .rs-loot-list li > span:first-child { flex: 1; }
+  .rs-loot-list li.sold b { color: var(--dim); font-weight: normal; }
+  .rs-loot-acts { display: inline-flex; gap: 2px; }
+  .rs-loot-form .rs-l-pick { flex: 1 1 200px; min-width: 160px; }
+  .rs-loot-form .rs-l-pick #rs-l-item { width: 100%; }
+  .rs-l-hint { font-size: 12px; margin: 4px 0 0; }
+  .rs-l-hint:empty { display: none; }
+  .rs-loot-form #rs-l-qty { flex: 0 0 120px; min-width: 0; }
+  .rs-loot-form #rs-l-unit { flex: 0 0 auto; min-width: 0; }
+  .rs-loot-form #rs-l-who, .rs-loot-form #rs-l-run { flex: 0 1 auto; min-width: 0; }
+  .rs-loot-form .op-quick-row + .op-quick-row { margin-top: 6px; }
+  .rs-s-group { display: block; width: 100%; padding: 2px 0; }
+  .rs-s-group + .rs-s-group { border-top: 1px solid var(--border-soft); }
+  .rs-s-sold { margin-top: 4px; }
+  .rs-s-sold > summary { font-size: 12px; color: var(--dim); cursor: pointer; padding: 4px 0; }
+  .rs-s-split { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 8px 0 2px; }
+  .rs-s-split[hidden] { display: none; }
+  #rs-s-preview { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .rs-s-err { color: var(--bad); font-size: 13px; margin: 6px 0 0; min-height: 0; }
+  .rs-s-err:empty { display: none; }
+  .rs-loot-list li .ev-btn.sm { white-space: nowrap; }
+  .rs-s-loot { display: flex; align-items: center; gap: 6px; padding: 2px 0 2px 26px; font-size: 13px; }
+  .rs-loot-form #rs-l-note { width: 100%; margin: 6px 0; }
+  .rs-check { font-size: 11px; color: var(--warn); border: 1px dashed var(--warn); border-radius: 3px; padding: 0 4px; margin-left: 2px; }
+  .rs-tl-scroll { overflow-x: auto; margin: 6px 0; }
+  .rs-tl-grid { min-width: 520px; }
+  .rs-tl-row { display: grid; grid-template-columns: 110px 1fr 28px; align-items: center; gap: 8px; min-height: 26px; }
+  .rs-tl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+  .rs-tl-track { position: relative; height: 18px; background: var(--track); border-radius: 3px; }
+  .rs-tl-head .rs-tl-track, .rs-tl-runs .rs-tl-track { background: none; }
+  .rs-tl-tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .rs-tl-run { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--border); font-size: 11px; color: var(--dim); padding-left: 4px; overflow: hidden; white-space: nowrap; }
+  .rs-tl-row.guest .rs-tl-name { color: var(--barter); }
+  .rs-tl-row.guest .rs-tl-bar { background: var(--barter); }
+  .rs-tl-row.guest .rs-tl-bar.open { background: linear-gradient(90deg, var(--barter) 70%, color-mix(in srgb, var(--barter) 40%, transparent)); }
+  /* a guest is dashed everywhere (chip outline, name), not just violet */
+  .rs-tl-row.guest .rs-tl-name { text-decoration: underline dashed var(--barter); text-underline-offset: 2px; padding-bottom: 3px; }
+  .rs-tl-now { position: absolute; top: -4px; bottom: -4px; border-left: 2px solid var(--warn); }
+  .rs-tl-line { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed var(--border); }
+  .rs-tl-bar { position: absolute; top: 3px; height: 12px; border: 0; padding: 0; border-radius: 2px; background: var(--accent); }
+  /* still on: fades, but never below a visible 40% */
+  .rs-tl-bar.open { background: linear-gradient(90deg, var(--accent) 70%, color-mix(in srgb, var(--accent) 40%, transparent)); }
+  button.rs-tl-bar { cursor: pointer; }
+  button.rs-tl-bar:hover, button.rs-tl-bar:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+  .rs-tl-add { width: 24px; height: 22px; padding: 0; border: 1px solid var(--border); background: none; color: var(--dim); border-radius: 3px; cursor: pointer; }
+  .rs-tl-add:hover, .rs-tl-add:focus-visible { color: var(--text); border-color: var(--accent); }
+  .rs-tl-form #rs-st-why { width: 100%; margin: 6px 0; }
+  .rs-tl-form .muted { font-size: 13px; }
+  @media (max-width: 560px) {   /* fit the phone instead of scrolling sideways */
+    .rs-tl-grid { min-width: 0; }
+    .rs-tl-row { grid-template-columns: 68px 1fr 24px; gap: 6px; }
+    .rs-tl-name { font-size: 12px; }
+    .rs-tl-head .rs-tl-tick:nth-child(even) { display: none; }   /* 15-min labels crowd a phone */
+    /* sale form: the amount gets its own full row instead of 65 px */
+    .rs-sale .op-quick-row > #rs-s-amt, .rs-sale .op-quick-row > .rs-s-lab { flex: 1 1 100%; }
+    .rs-sale .rs-s-lab select { flex: 1; }
+  }
+  @media (pointer: coarse) {   /* after the phone block: same specificity, later wins */
+    .rs-paybtn, .rs-tbtn, .rs-link { min-height: 44px; min-width: 44px; }
+    .rs-chip, .rs-card > summary { min-height: 44px; }
+    .rs-tl-row { grid-template-columns: 110px 1fr 44px; }
+    .rs-tl-add { width: 44px; height: 44px; }
+    .rs-s-run, .rs-s-loot { min-height: 44px; }
+    .rs-s-run input[type=checkbox], .rs-s-loot input[type=checkbox] { width: 20px; height: 20px; }
+    .rs-s-sold > summary { min-height: 44px; display: flex; align-items: center; }
+  }
+  @media (pointer: coarse) and (max-width: 560px) {
+    .rs-tl-row { grid-template-columns: 68px 1fr 44px; }
+  }
+  .rs-tl-form p.muted { margin: 4px 0; }
+  /* The sum behind the money readouts, in words and figures. */
+  .rs-sum { margin: 8px 0 10px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .rs-sum b { color: var(--text); font-weight: 600; }
+  .rs-you-tx { margin: 4px 0 2px; }
+  .rs-fold { margin-top: 4px; }
+  .rs-fold > summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 6px 0; min-height: 32px;
+    display: flex; align-items: center; gap: 6px; list-style: none; }
+  .rs-fold > summary::-webkit-details-marker { display: none; }
+  .rs-fold > summary::before { content: "▸"; color: var(--dim); }
+  .rs-fold[open] > summary::before { content: "▾"; }
+  .rs-dock { display: flex; align-items: center; gap: 12px; }
+  .rs-dock-clock { display: none; }
+  .rs-loot-empty[hidden] { display: none; }
+  .rs-del { margin-top: 18px; }
+  .rs-del .rs-pay-err { flex-basis: 100%; text-align: left; }
+  /* Phone: Run done pins to the bottom of the screen with the run clock. */
+  @media (max-width: 600px) {
+    .rs.has-dock { padding-bottom: 76px; }
+    .rs.has-dock .rs-run-now { display: none; }   /* the dock carries the clock */
+    .rs-dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; justify-content: space-between;
+      padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--panel);
+      border-top: 1px solid var(--accent); box-shadow: 0 -6px 18px rgba(0, 0, 0, .35); }
+    .rs-dock-clock { display: inline; font-size: 14px; font-weight: 700; letter-spacing: 1px; color: var(--accent);
+      font-variant-numeric: tabular-nums; }
+    .rs-dock #rs-done { min-height: 44px; }
+  }
+  @media (pointer: coarse) {
+    .rs .op-x, .rs .ev-btn, .rs .rs-fold > summary, .rs-rec summary.ev-section-h { min-height: 44px; }
+    .rs .op-x { min-width: 44px; }
+    .rs-rec summary.ev-section-h { display: flex; align-items: center; }
+  }
+  .rs-toast { flex-wrap: wrap; max-width: calc(100vw - 24px); }
+  .rs-tbtn { background: none; border: 1px solid var(--border); border-radius: 4px; color: var(--accent);
+    font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer; }
+  .rs-tbtn:hover { border-color: var(--accent); }
+  .rs-time { width: 110px; padding: 4px 6px; font-size: 12px; }
   .op-quick-row .ti { flex: 2; min-width: 180px; }
   .op-quick-row select, .op-add select { flex: 1; min-width: 150px; padding: 8px 10px; font: inherit;
     font-size: 13px; background: var(--panel2); color: var(--text); border: 1px solid var(--border);
@@ -3265,6 +3485,34 @@
     font-size: 13px; line-height: 1.8; }
   .op-todo-h { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: var(--warn); }
   .op-todo a { color: var(--accent); }
+  .op-todo-list { list-style: none; margin: 6px 0 0; padding: 0; }
+  .op-todo-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 6px 0; border-top: 1px solid var(--border-soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .op-todo-list li:first-child { border-top: 0; }
+  .op-todo-msg:empty { display: none; }
+  .op-todo-msg { display: block; font-size: 12px; margin-top: 4px; }
+  .op-count { color: var(--dim); font-variant-numeric: tabular-nums; margin-left: 4px; }
+  .op-sub-h { font-size: 12px; color: var(--dim); margin: 10px 0 2px; }
+  .ev-chip.op-role { color: var(--accent); border-color: var(--accent); }
+  .op-q-msg { font-size: 12px; }
+  .op-lr-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+  .op-lr-row { margin-top: 8px; }
+  #lr-form .op-add-grid { margin-top: 10px; }
+  #lr-people { margin-top: 8px; }
+  .op-recs { display: flex; flex-direction: column; }
+  .op-rec-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 8px 2px; border-top: 1px solid var(--border-soft); color: var(--text); text-decoration: none; font-size: 13px; }
+  .op-rec-row:first-child { border-top: 0; }
+  .op-rec-row:hover .op-rec-name { color: var(--accent); }
+  .op-rec-row .muted { font-size: 12px; }
+  .op-rec-more { margin-top: 8px; }
+  @media (max-width: 600px) {   /* the template is optional: its own row, the name full width */
+    .op-quick #op-q-name, .op-quick #op-q-tpl { flex: 1 1 100%; }
+  }
+  @media (pointer: coarse) {
+    .op-rec-row { min-height: 44px; align-items: center; }
+    .op-todo-list .ev-btn { min-height: 44px; }
+  }
   .op-bulk { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
   .op-bulk .ev-btn { font-size: 12px; padding: 4px 10px; margin: 0; }
   .op-share-t { border-collapse: collapse; margin: 4px 0 8px; font-size: 13px; width: auto; }
@@ -3382,8 +3630,9 @@
     padding: 4px 8px; border-bottom: 1px solid var(--border); }
   .op-split td { padding: 6px 8px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
   .op-split .num { text-align: right; white-space: nowrap; }
-  .op-split td.send { color: var(--warn); }
+  .op-split td.send { color: var(--text); }   /* holding the cash to pay out is normal, not a warning */
   .op-split td.recv { color: var(--good); }
+  .op-split tr.mine td:first-child { font-weight: 700; }
   .op-tx li.mine { background: var(--accent-wash); margin: 0 -8px 4px; padding: 6px 8px; border-radius: 6px; }
   .op-tx + .ev-note { margin-top: 8px; }
   .op-t-what { flex: 1; min-width: 220px; }
@@ -3416,6 +3665,12 @@
     .op-loot-t tr.win .op-why-m { color: color-mix(in srgb, var(--dim) 55%, var(--text)); }
     .op-readouts .readout.primary .value { font-size: 32px; }
     .op-split .c-opt { display: none; }
+    .op-split .rs-narrow { display: block; font-size: 11px; font-weight: 400; }
+    .rs-sec { padding: 12px 12px 14px; }
+    #rs-money .rs-money-ro { gap: 6px; }
+    #rs-money .rs-money-ro .readout { padding: 6px 8px; }
+    #rs-money .rs-money-ro .value { font-size: 17px; }
+    .rs-you .readout .value, .rs-you .readout.primary .value { font-size: 22px; }
     .op-split td.send, .op-split td.recv { white-space: normal; }
     /* ledger entry: amount + void on one line, the description under them */
     .op-ledger li > span:not(.op-l-amt):not(.op-reason) { flex-basis: 100%; order: 2; }
@@ -5914,6 +6169,14 @@
           <div id="op-default-rules-box"></div>
           <button id="op-default-rules-save" style="margin-top:8px;">Save defaults</button>
           <div class="muted" id="op-default-rules-status" role="status" aria-live="polite" style="font-size:12px; margin-top:4px;"></div>
+          <label style="display:flex; gap:8px; align-items:center; margin-top:14px;">
+            <input id="ops-confirm-nudge" type="checkbox"> Remind recipients to confirm repeat-runs payments
+          </label>
+          <div class="muted" style="font-size:12px; margin-top:4px;">
+            A day after a payment is marked sent and still unconfirmed, its recipient gets one ping in the
+            Ops Discord channel asking if it arrived. Members who turned pings off are named, not pinged.
+          </div>
+          <div class="muted" id="ops-confirm-nudge-status" role="status" aria-live="polite" style="font-size:12px; margin-top:4px;"></div>
         </div>
       </section>
       <section class="set-sec" data-sec="data" aria-label="Data and resets" hidden>
@@ -7975,6 +8238,14 @@ function attachPickerKeys(input, drop) {
   });
   const close = () => { drop.hidden = true; active = -1;
     input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
+  // aria-expanded follows the list itself (it only changed on keydown, so a
+  // screen reader heard "collapsed" while suggestions showed).
+  if (!drop.id) drop.id = "pick-" + Math.random().toString(36).slice(2, 8);
+  input.setAttribute("aria-controls", drop.id);
+  new MutationObserver(() => {
+    input.setAttribute("aria-expanded", drop.hidden ? "false" : "true");
+    if (drop.hidden) input.removeAttribute("aria-activedescendant");
+  }).observe(drop, { attributes: true, attributeFilter: ["hidden"] });
   input.addEventListener("input", () => { active = -1; });   // list rebuilt → drop highlight
   input.addEventListener("keydown", (e) => {
     const list = opts();
@@ -11482,6 +11753,10 @@ let routeStartHere = false;     // start from the live show_location position?
 let routeStartArmed = false;    // armed, waiting on the next /showlocation fix
 let runComplete = false;        // showing the terminal "route complete" card
 let lastRunSig = null;          // signature of the last-rendered run (skip no-op redraws)
+// Run clock base: the server's elapsed + when we heard it, so the readout ticks
+// locally without trusting the client's wall clock against the server's.
+let runClockBase = null;        // { elapsed, at (performance.now ms), running }
+let runClockTicker = null;
 let routeHistory = null;        // {runs, stats, session_stats, session_start, picks}
 let rewardByLabel = {};         // contract label -> aUEC payout ("" = ungrouped bucket)
 let routeStatsScope = "session"; // which stats the boxes show: session | recent
@@ -11584,6 +11859,10 @@ function renderRouteHistory() {
       `<div class="stat-card"><div class="n route-warn">${n}</div><div class="k">${k}</div></div>`).join("")
       + `</div>`;
     h += `<div class="route-scope-note">`;
+    // What timed runs say about the planner (the calibration's seed, shown as it grows).
+    if (s.timed_runs && s.time_ratio)
+      h += `<span class="muted">⏱ ${s.timed_runs} timed run${s.timed_runs === 1 ? "" : "s"} took `
+        + `<b>${esc(String(s.time_ratio))}×</b> the planner's estimate (median). Their real time is what TIME and PER HOUR count.</span> `;
     if (scope === "session") {
       h += routeHistory.session_start
         ? `<span class="muted">Session since ${esc(new Date(routeHistory.session_start).toLocaleString())}.</span>`
@@ -11611,6 +11890,8 @@ function renderRouteHistory() {
           : "";
         const meta = [`<b>${r.num_packages}</b> pkg`, `<b>${r.total_scu}</b> SCU`,
                       `<b>${r.num_stops}</b> stops`];
+        if (r.actual_time_s)
+          meta.push(`⏱ <b>${esc(fmtDur(r.actual_time_s))}</b>` + (r.est_time_s ? ` (est ${esc(fmtDur(r.est_time_s))})` : ""));
         if (when) meta.push(esc(when));
         return `<div class="route-recent"><div class="rr-main">`
           + `<div class="rr-title"><span class="rr-ship">${esc(r.ship || "Unknown ship")}</span>${pay}</div>`
@@ -11801,15 +12082,15 @@ async function planSell(usable) {
     items.push({ holding_id: Number(row.dataset.holdingId), from_id: from, ...(scu > 0 ? { scu } : {}) });
   }
   if (!items.length) { msg.textContent = "nothing to sell — add holdings from your inventory"; return; }
-  haloPlanSay("finding the best buyers…", "status");
+  routePlanSay("finding the best buyers…", "status");
   let res;
   try {
     const r = await fetch("/api/route/plan_sell", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items, usable_scu: usable, sort: routeSell.sort,
         single_terminal: routeSell.single, ...routeCommonPayload() }) });
-    if (!r.ok) { const d = await r.json().catch(() => ({})); haloPlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
+    if (!r.ok) { const d = await r.json().catch(() => ({})); routePlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
     res = await r.json();
-  } catch { haloPlanSay("⚠ network error", "error"); return; }
+  } catch { routePlanSay("⚠ network error", "error"); return; }
   msg.textContent = "";
   routeSell.last = res;
   if (res.summary.feasible) {
@@ -11901,7 +12182,7 @@ function wireRoutePlanner() {
   };
   // Start-from controls: a POI picker and a "use my live position" toggle (the
   // two are mutually exclusive — choosing a POI cancels an armed/live start).
-  attachPoiPicker($("route-start-poi").parentElement, cancelStartHere);
+  attachPoiPicker($("route-start-poi").parentElement, cancelStartHere, { strict: true });
   $("route-here").onclick = toggleStartHere;
 }
 
@@ -11929,7 +12210,7 @@ function toggleStartHere() {
   }
   routeStartArmed = true;
   const inp = $("route-start-poi");
-  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked");
+  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false);
   updateStartUI();
 }
 function resolveStartArm() {     // called from render() when a live fix arrives
@@ -12033,8 +12314,8 @@ function addPkgRow(pre) {
   $("route-pkgs").appendChild(row);
   // from/to picks (and commodity/SCU edits) can create or empty the ungrouped
   // payout bucket, so they refresh the reward rows too.
-  attachPoiPicker(row.querySelector(".pkg-from"), refreshRewardRows);
-  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows);
+  attachPoiPicker(row.querySelector(".pkg-from"), refreshRewardRows, { strict: true });
+  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows, { strict: true });
   row.querySelector(".pkg-commodity").addEventListener("input", refreshRewardRows);
   row.querySelector(".pkg-scu").addEventListener("input", refreshRewardRows);
   const cinput = row.querySelector(".pkg-contract");
@@ -12072,7 +12353,7 @@ function addGroupRow(pre) {
     + `<div class="grp-picks"></div>`
     + `<button class="grp-add-pick">+ pickup location</button>`;
   $("route-pkgs").appendChild(row);
-  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows);
+  attachPoiPicker(row.querySelector(".pkg-to"), refreshRewardRows, { strict: true });
   row.querySelector(".pkg-commodity").addEventListener("input", refreshRewardRows);
   row.querySelector(".pkg-scu").addEventListener("input", refreshRewardRows);
   const cinput = row.querySelector(".pkg-contract");
@@ -12101,7 +12382,7 @@ function addPickupRow(picks, pre) {
     + `<span class="poi-pick pkg-pickup"><input class="ti" placeholder="pickup location" autocomplete="off"></span>`
     + `<span class="pick-del" title="remove">✕</span>`;
   picks.appendChild(r);
-  attachPoiPicker(r.querySelector(".pkg-pickup"), refreshRewardRows);
+  attachPoiPicker(r.querySelector(".pkg-pickup"), refreshRewardRows, { strict: true });
   clickable(r.querySelector(".pick-del"), () => { r.remove(); refreshRewardRows(); });
   if (pre) setPickedPoi(r.querySelector(".pkg-pickup"), pre.from_id, pre.from_name);
   return r;
@@ -12118,6 +12399,7 @@ function setPickedPoi(wrap, id, name) {
   if (id == null || name == null) return;
   const input = wrap.querySelector("input");
   input.value = name; input.dataset.poiId = id;
+  markPoiUnresolved(input, false);
   wrap.classList.add("picked");
 }
 
@@ -12211,32 +12493,67 @@ function buildRewards() {
 
 // Type-to-search POI picker resolving to a POI id (stored on the input's
 // dataset). `wrap` is the .poi-pick span; the resolved id rides on its input.
-function attachPoiPicker(wrap, onPick) {
+//
+// `strict` is for planner fields, where a location that is only TEXT is worse
+// than useless: the planner used to drop the package (or ignore the start)
+// silently, so typing "ruin" for Ruin Station deleted that stop and every stop
+// that only existed for its cargo. A strict field resolves typed text on blur
+// when it names exactly one known location (an exact name, or the only search
+// hit), and otherwise marks itself aria-invalid. Planners call
+// settlePoiPickers() before reading, so a click on Plan straight after typing
+// still sees the resolution. Free-text fields (inventory location, rally point)
+// leave it off.
+function attachPoiPicker(wrap, onPick, { strict = false } = {}) {
   const input = wrap.querySelector("input");
   const drop = document.createElement("div");
   drop.className = "poi-drop"; drop.hidden = true;
   wrap.appendChild(drop);
   let timer = null;
+  const pick = (p) => {
+    input.value = p.name; input.dataset.poiId = p.id;
+    wrap.classList.add("picked"); drop.hidden = true;
+    markPoiUnresolved(input, false);
+    if (onPick) onPick(p);
+  };
+  if (strict) {
+    wrap.dataset.strict = "1";
+    let pending = null;
+    wrap._settle = () => {
+      const q = input.value.trim();
+      if (!q || input.dataset.poiId) { markPoiUnresolved(input, false); return Promise.resolve(); }
+      if (pending && pending.q === q) return pending.p;
+      const p = fetch(`/api/pois?q=${encodeURIComponent(q)}&limit=12`).then(r => r.json()).catch(() => [])
+        .then(pois => {
+          pending = null;
+          // The player kept typing (or picked) while this was in flight.
+          if (input.value.trim() !== q || input.dataset.poiId) return;
+          const exact = pois.filter(x => x.name.toLowerCase() === q.toLowerCase());
+          const hit = exact.length === 1 ? exact[0] : (pois.length === 1 ? pois[0] : null);
+          if (hit) pick(hit);
+          else markPoiUnresolved(input, true);
+        });
+      pending = { q, p };
+      return p;
+    };
+  }
   input.addEventListener("input", () => {
     wrap.classList.remove("picked"); input.dataset.poiId = "";   // typing invalidates a prior pick
+    markPoiUnresolved(input, false);
     if (onPick) onPick(null);    // typing here also supersedes any other start mode
     clearTimeout(timer);
     const q = input.value.trim();
     if (q.length < 2) { drop.hidden = true; return; }
     timer = setTimeout(async () => {
       const pois = await fetch(`/api/pois?q=${encodeURIComponent(q)}&limit=12`).then(r => r.json()).catch(() => []);
+      // Left the field (or it resolved) while this was in flight: don't pop a list open.
+      if (document.activeElement !== input || input.dataset.poiId) return;
       drop.innerHTML = "";
       for (const p of pois) {
         const it = document.createElement("div");
         it.className = "poi-opt";
         it.setAttribute("role", "option");
         it.innerHTML = `${esc(p.name)} <span class="muted">${esc(p.container)} · ${esc(p.system)}</span>`;
-        it._pick = () => {
-          input.value = p.name; input.dataset.poiId = p.id;
-          wrap.classList.add("picked"); drop.hidden = true;
-          if (onPick) onPick(p);
-          input.focus();
-        };
+        it._pick = () => { pick(p); input.focus(); };
         // mousedown (not click) so the pick lands before the input's blur hides the drop.
         it.onmousedown = (e) => { e.preventDefault(); it._pick(); };
         drop.appendChild(it);
@@ -12244,8 +12561,39 @@ function attachPoiPicker(wrap, onPick) {
       drop.hidden = pois.length === 0;
     }, 160);
   });
-  input.addEventListener("blur", () => setTimeout(() => { drop.hidden = true; }, 120));
+  input.addEventListener("blur", () => {
+    clearTimeout(timer);
+    setTimeout(() => { drop.hidden = true; }, 120);
+    // After the drop's own pick (mousedown / Enter) has had its chance to land.
+    if (wrap._settle) setTimeout(() => { if (document.activeElement !== input) wrap._settle(); }, 150);
+  });
   attachPickerKeys(input, drop);
+}
+
+// A strict picker's text that names no known location: red outline + a
+// tooltip, cleared the moment the player types or picks.
+function markPoiUnresolved(input, bad) {
+  if (bad) {
+    input.setAttribute("aria-invalid", "true");
+    input.title = `"${input.value.trim()}" isn't a known location. Pick one from the list.`;
+  } else if (input.getAttribute("aria-invalid")) {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("title");
+  }
+}
+
+// Resolve every strict picker under `root` (or the given inputs' pickers) that
+// still holds typed text, then return the inputs left unresolved.
+async function settlePoiPickers(...roots) {
+  const wraps = [];
+  for (const r of roots) {
+    if (!r) continue;
+    if (r.matches && r.matches(".poi-pick[data-strict]")) wraps.push(r);
+    else wraps.push(...r.querySelectorAll(".poi-pick[data-strict]"));
+  }
+  await Promise.all(wraps.map(w => w._settle()));
+  return wraps.map(w => w.querySelector("input"))
+    .filter(i => i.value.trim() && !i.dataset.poiId);
 }
 
 // Ship, start, danger and trip settings — shared by /api/route/plan, /run and
@@ -12264,45 +12612,75 @@ async function planRoute() {
   const usable = Number($("route-scu").value);
   const msg = $("route-plan-msg");
   if (!(usable > 0)) { msg.textContent = "pick a ship / set a usable SCU first"; return; }
-  if (routeSell) return planSell(usable);
-  const packages = [];
-  let skipped = 0;
-  for (const row of $("route-pkgs").children) {
+  // Typed-but-unpicked locations first: resolve the unambiguous ones, mark the rest.
+  const startWrap = $("route-start-poi").parentElement;
+  const unresolved = await settlePoiPickers(startWrap, $("route-pkgs"));
+  if (routeSell) {
+    if (unresolved.length) {
+      unresolved[0].focus();
+      routePlanSay(`⚠ Not planned. ${unresolved.map(x => `"${x.value.trim()}"`).join(", ")} isn't a known location. Pick it from the list.`, "error");
+      return;
+    }
+    return planSell(usable);
+  }
+  // A row with anything in it must be complete. Skipping it (the old rule) drops
+  // its cargo AND every stop that only existed for that cargo, and the plan looks
+  // fine. Fully blank rows are still ignored.
+  const packages = [], problems = [];
+  const startBad = unresolved.includes($("route-start-poi"));
+  if (startBad) problems.push(`Start "${$("route-start-poi").value.trim()}" isn't a known location`);
+  [...$("route-pkgs").children].forEach((row, i) => {
+    const n = i + 1;
     const to = row.querySelector(".pkg-to input");
     const scu = Number(row.querySelector(".pkg-scu").value);
     const commodity = row.querySelector(".pkg-commodity").value.trim();
     const contract = row.querySelector(".pkg-contract").value.trim() || null;
+    const locs = [...row.querySelectorAll(".poi-pick input")];
+    if (!rowHasContent(row) && !locs.some(x => x.value.trim())) return;
+    const bad = locs.filter(x => unresolved.includes(x));
+    const unknown = bad.map(x => `"${x.value.trim()}"`).join(", ");
     if (row.classList.contains("route-pkg-group")) {
       // one delivery total spread over every listed pickup (split unknown): emit
       // a package per pickup, sharing the group id + carrying the total once.
-      const picks = [...row.querySelectorAll(".pkg-pickup input")].filter(i => i.dataset.poiId);
-      if (!to.dataset.poiId || !(scu > 0) || !picks.length) { skipped++; continue; }
-      for (const pk of picks)
+      const picks = [...row.querySelectorAll(".pkg-pickup input")].filter(x => x.dataset.poiId);
+      if (bad.length) problems.push(`Row ${n}: ${unknown} isn't a known location`);
+      else if (!to.dataset.poiId) problems.push(`Row ${n}: pick where it's delivered`);
+      else if (!picks.length) problems.push(`Row ${n}: pick at least one pickup`);
+      else if (!(scu > 0)) problems.push(`Row ${n}: set the total SCU`);
+      else for (const pk of picks)
         packages.push({ commodity, scu: 0, group: row.dataset.group, group_scu: scu,
           contract, from_id: Number(pk.dataset.poiId), to_id: Number(to.dataset.poiId) });
-      continue;
+      return;
     }
     const from = row.querySelector(".pkg-from input");
     // A non-SCU inventory item (#48) is a 0-SCU stop on purpose; a contract row
     // with no SCU is still an entry mistake, so only seeded rows may be 0.
     const scuOk = scu > 0 || (row.dataset.zeroOk === "1" && scu === 0);
-    if (!from.dataset.poiId || !to.dataset.poiId || !scuOk) { skipped++; continue; }
-    packages.push({ commodity, scu, contract, from_id: Number(from.dataset.poiId), to_id: Number(to.dataset.poiId),
+    if (bad.length) problems.push(`Row ${n}: ${unknown} isn't a known location`);
+    else if (!from.dataset.poiId || !to.dataset.poiId) problems.push(`Row ${n}: pick both from and to`);
+    else if (!scuOk) problems.push(`Row ${n}: set an SCU amount`);
+    else packages.push({ commodity, scu, contract, from_id: Number(from.dataset.poiId), to_id: Number(to.dataset.poiId),
       // A row from Inventory names its holding, so a finished run can update it (#48 v2).
       ...(row.dataset.pkgId ? { id: row.dataset.pkgId } : row.dataset.holdingId ? { id: `h${row.dataset.holdingId}` } : {}) });
+  });
+  if (problems.length) {
+    if (unresolved.length) unresolved[0].focus();
+    routePlanSay(`⚠ Not planned. ${problems.join(". ")}.`
+      + (unresolved.length ? " Pick each location from the list." : ""), "error");
+    return;
   }
-  if (!packages.length) { msg.textContent = "add a complete package: pick from + to and a SCU amount"; return; }
+  if (!packages.length) { routePlanSay("add a package: pick from + to and a SCU amount", "error"); return; }
   lastPlanInput = { packages, usable_scu: usable, rewards: buildRewards(), ...routeCommonPayload(),
                     ...routeInventoryPayload() };
-  haloPlanSay("planning…", "status");
+  routePlanSay("planning…", "status");
   let res;
   try {
     const r = await fetch("/api/route/plan", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(lastPlanInput) });
-    if (!r.ok) { const d = await r.json().catch(() => ({})); haloPlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
+    if (!r.ok) { const d = await r.json().catch(() => ({})); routePlanSay("⚠ " + (d.detail || "plan failed"), "error"); return; }
     res = await r.json();
-  } catch { haloPlanSay("⚠ network error", "error"); return; }
-  msg.textContent = skipped ? `${skipped} incomplete row skipped` : "";
+  } catch { routePlanSay("⚠ network error", "error"); return; }
+  msg.textContent = "";
   renderPlan(res);
 }
 
@@ -12573,6 +12951,13 @@ function showRunComplete(done) {
     : "";
   box.innerHTML = `<div class="panel route-run-panel"><div class="run-head"><h2>ROUTE COMPLETE</h2></div>`
     + `<p class="route-feasible">✓ All cargo delivered${n ? " across " + n + " stops" : ""}. Nice hauling.</p>`
+    + (done && done.actual_time_s
+      ? `<p class="muted">⏱ Took <b>${esc(fmtDur(done.actual_time_s))}</b>`
+        + (done.est_time_s ? `; the planner estimated ${esc(fmtDur(done.est_time_s))}.` : ".") + `</p>`
+      : done && done.clocked_s != null
+      ? `<p class="muted">⏱ The clock ran ${esc(fmtClock(done.clocked_s))}, too short against the `
+        + `${esc(fmtDur(done.est_time_s))} plan to be the whole run (started late?), so the estimate stands.</p>`
+      : "")
     + follow + `<button id="run-clear" class="active">Plan another route</button></div>`;
   $("run-clear").onclick = clearRun;
   if (inv) $("run-inv-apply").onclick = () => applyRunInventory(done);
@@ -12613,7 +12998,7 @@ function clearRoute() {
   refreshContractList();        // rebuilds + hides the (now empty) payout rows
   routeStartHere = false; routeStartArmed = false;
   const sp = $("route-start-poi");
-  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked");
+  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked"); markPoiUnresolved(sp, false);
   updateStartUI();
   lastPlanInput = null;
   $("route-result").hidden = true; $("route-result").innerHTML = "";
@@ -12633,10 +13018,12 @@ async function abandonRun() {
 function runSig(run) {
   if (!run) return "none";
   return [run.id, run.active, run.arrived, run.onboard_scu, run.done,
+    run.clock ? `${run.clock.running}${run.clock.started}` : "",
     run.stops.map(s => s.pickups.concat(s.dropoffs).map(p => p.state).join("")).join("|")].join(":");
 }
 function maybeRenderRun(run) {
   if (runComplete && !run) return;   // keep the completion card up until cleared
+  syncRunClock(run);
   const sig = runSig(run);
   if (sig === lastRunSig) return;
   renderRun(run);
@@ -12743,6 +13130,7 @@ function renderRun(run) {
   h += `<div class="run-onboard"><span class="muted">${esc(run.ship || "ship")}</span>`
     + `<div class="run-bar"><div class="run-bar-fill" style="width:${pct}%"></div></div>`
     + `<span><b>${run.onboard_scu}</b> / ${cap} SCU aboard</span></div>`;
+  if (!run.done) h += runClockHtml(run);
   h += routeStepper(run.stops, run.active);
   if (run.done) {
     h += `<p class="route-feasible">✓ Run complete — all cargo delivered. Fly safe.</p></div>`;
@@ -12781,6 +13169,49 @@ function renderRun(run) {
     cb.onchange = () => patchRun({ group: cb.dataset.group, state: cb.dataset.state });
   });
   box.querySelectorAll("[data-advance]").forEach(b => { b.onclick = () => patchRun({ advance: true }); });
+  box.querySelectorAll("[data-clock]").forEach(b => { b.onclick = () => patchRun({ clock: b.dataset.clock }); });
+  syncRunClock(run);
+}
+
+// ---- run clock ----
+// The planner's time is a nominal model (QT at a fixed speed, 2 min a stop)
+// that testers report is about half the real time. A timed run reports its
+// real time in history, aUEC/hour and the leaderboard, and is what will
+// calibrate the estimate. The last delivery stops the clock server-side.
+function fmtClock(s) {
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const p2 = (x) => String(x).padStart(2, "0");
+  return h ? `${h}:${p2(m)}:${p2(sec)}` : `${m}:${p2(sec)}`;
+}
+function runClockHtml(run) {
+  const c = run.clock || {}, est = run.est_time_s ? fmtDur(run.est_time_s) : null;
+  const planned = est ? `<span class="muted">planned ~${esc(est)}</span>` : "";
+  if (!c.started)
+    return `<div class="run-clock"><button data-clock="start" class="active">▶ Start clock</button>`
+      + `<span class="muted hint">Start it as you undock, pause for anything that isn't the run. `
+      + `Timed runs show your real aUEC/hour and fix the planner's time estimates.</span></div>`;
+  return `<div class="run-clock${c.running ? " running" : ""}">⏱ <span class="t" id="run-clock-t">${fmtClock(c.elapsed_s)}</span>`
+    + planned + (c.running
+      ? `<button data-clock="pause">⏸ Pause</button>`
+      : `<span class="muted">paused</span><button data-clock="start">▶ Resume</button>`)
+    + `</div>`;
+}
+function runClockNow() {
+  if (!runClockBase) return 0;
+  return runClockBase.elapsed + (runClockBase.running ? (performance.now() - runClockBase.at) / 1000 : 0);
+}
+function syncRunClock(run) {
+  const c = run && !run.done && run.clock;
+  runClockBase = c ? { elapsed: c.elapsed_s || 0, at: performance.now(), running: !!c.running } : null;
+  if (runClockBase && runClockBase.running && !runClockTicker)
+    runClockTicker = setInterval(() => {
+      const el = $("run-clock-t");
+      if (!runClockBase || !runClockBase.running || !el) { clearInterval(runClockTicker); runClockTicker = null; return; }
+      el.textContent = fmtClock(runClockNow());
+    }, 1000);
+  const el = $("run-clock-t");
+  if (el) el.textContent = fmtClock(runClockNow());
 }
 
 // A package checkbox at the active stop. "load" toggles pending<->onboard,
@@ -13499,7 +13930,7 @@ function applyTradeConfig(cfg) {
   // start-from: live position vs a picked POI vs neither.
   cancelTradeHere();
   const sp = $("trade-start-poi");
-  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked");
+  sp.value = ""; sp.dataset.poiId = ""; sp.parentElement.classList.remove("picked"); markPoiUnresolved(sp, false);
   $("trade-start-msg").textContent = "";
   if (cfg.start_here) { tradeStartHere = false; toggleTradeHere(); }
   else if (cfg.start_id) {
@@ -13618,7 +14049,7 @@ function wireTradePlanner() {
     $("trade-fresh-days").disabled = !$("trade-fresh-on").checked;
     renderTradeSuggest(); renderTradeRuleChips(); });
   $("trade-fresh-days").addEventListener("input", () => { renderTradeSuggest(); renderTradeRuleChips(); });
-  attachPoiPicker($("trade-start-poi").parentElement, () => cancelTradeHere());
+  attachPoiPicker($("trade-start-poi").parentElement, () => cancelTradeHere(), { strict: true });
   $("trade-here").onclick = toggleTradeHere;
   $("trade-commodity-btn").onclick = addTradeCommodity;
   $("trade-commodity-add").addEventListener("keydown", e => {
@@ -13707,7 +14138,7 @@ function setTradeMode(mode) {
 function toggleTradeHere() {
   tradeStartHere = !tradeStartHere;
   const inp = $("trade-start-poi");
-  if (tradeStartHere) { inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); }
+  if (tradeStartHere) { inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false); }
   $("trade-here").classList.toggle("active", tradeStartHere);
   $("trade-start-msg").textContent = tradeStartHere
     ? "start: " + (typeof currentLocLabel === "function" && lastState ? currentLocLabel() : "your live position") + " ✓" : "";
@@ -13828,6 +14259,12 @@ async function updateLegLive(wrap) {
 function buildTradePlanBody(msg) {
   const usable = Number($("trade-scu").value);
   if (!(usable > 0)) { msg.textContent = "pick a ship / set a usable SCU first"; return null; }
+  const st = $("trade-start-poi");
+  if (!tradeStartHere && st.value.trim() && !st.dataset.poiId) {   // never plan from a start we silently dropped
+    markPoiUnresolved(st, true);
+    msg.textContent = `⚠ Start "${st.value.trim()}" isn't a known location. Pick it from the list.`;
+    return null;
+  }
   // `stops` (#34) rides on every mode: the solver drops unusable stops, manual legs
   // just get badged. Like avoid_mode, it's a property of the ship, not of the mode.
   // `loading` (#46) rides on every mode too, for the same reason: how the cargo
@@ -13881,6 +14318,7 @@ function buildTradePlanBody(msg) {
 
 async function planTrade() {
   const msg = $("trade-plan-msg");
+  await settlePoiPickers($("trade-start-poi").parentElement);
   const body = buildTradePlanBody(msg);
   if (!body) return;
   tradeLastInput = body;
@@ -13892,7 +14330,7 @@ async function planTrade() {
     if (!r.ok) { const d = await r.json().catch(() => ({})); msg.textContent = "⚠ " + (d.detail || "plan failed"); return; }
     res = await r.json();
   } catch { msg.textContent = "⚠ network error"; return; }
-  haloPlanSay("", "status");
+  msg.textContent = "";
   renderTradePlan(res);
 }
 
@@ -13900,7 +14338,7 @@ function clearTrade() {
   $("trade-legs").innerHTML = ""; tradeFilter = []; renderTradeChips();
   $("trade-result").hidden = true; $("trade-plan-msg").textContent = "";
   cancelTradeHere();
-  $("trade-start-poi").value = ""; $("trade-start-poi").dataset.poiId = "";
+  $("trade-start-poi").value = ""; $("trade-start-poi").dataset.poiId = ""; markPoiUnresolved($("trade-start-poi"), false);
   if (tradeMode === "manual") addTradeLegRow();
 }
 
@@ -17085,6 +17523,7 @@ function loadOps() {
   const r = opsSubRoute();
   if (r.view === "op") return renderOpPage(r.id);
   opCurrent = null;
+  sessionStopClock();
   return renderOpsHome();
 }
 
@@ -17108,14 +17547,26 @@ function opCountsLine(c, setup) {
 
 const opDisplayName = n => String(n || "").replace(/^Roll: /, "");
 
+// A repeat-runs session's card line: who's on now and how many runs (#51).
+function sessionCountsLine(s, phase) {
+  const runs = `${s.runs} run${s.runs === 1 ? "" : "s"}`;
+  if (phase !== "live") return `${s.people} ${s.people === 1 ? "person" : "people"} · ${runs}`;
+  return `<b>${s.on}</b> on now · run ${s.runs} going`;
+}
+
 function opCard(o) {
   const when = o.started_at || o.created_at;
+  // The events board re-tags every op as kind "op", so a session is spotted by its summary.
+  // One word per thing (2026-12-05 critique): the form says "One mission",
+  // and settling is "Settling" for both kinds.
+  const chip = o.session ? "repeat runs" : o.event_id ? "event" : "one mission";
+  const role = o.my_role === "runs" ? `<span class="ev-chip op-role">you run this</span>`
+    : o.my_role === "on" ? `<span class="ev-chip op-role">you're on</span>` : "";
   return `<a class="ev-card" href="#/ops/${o.id}">` +
     `<div class="ev-card-top"><div class="ev-title">${esc(o.name)}</div>` +
-    `<div class="ev-chips">${opPhaseBadge(o.phase)}` +
-    (o.event_id ? `<span class="ev-chip">event</span>` : `<span class="ev-chip">quick op</span>`) + `</div></div>` +
-    `<div class="ev-meta">${evGlyph("◷")}${esc(fmtEventTime(when))} &nbsp;·&nbsp; by ${esc(o.organizer_name)}</div>` +
-    `<div class="ev-meta">${opCountsLine(o.counts, o.phase === "setup")}</div></a>`;
+    `<div class="ev-chips">${role}${opPhaseBadge(o.phase)}<span class="ev-chip">${chip}</span></div></div>` +
+    `<div class="ev-meta">${evGlyph("◷")}${esc(fmtEventTime(when))}${o.my_role === "runs" && o.organizer_id === (currentMe || {}).id ? "" : ` &nbsp;·&nbsp; by ${esc(o.organizer_name)}`}</div>` +
+    `<div class="ev-meta">${o.session ? sessionCountsLine(o.session, o.phase) : opCountsLine(o.counts, o.phase === "setup")}</div></a>`;
 }
 
 // The Ops home's Loot roll tool: pick people, name the drop, go.
@@ -17184,10 +17635,49 @@ async function opsWaitingOnMe() {
     return (d.ops || []).filter(o => o.my_todo > 0);
   } catch { return []; }
 }
-function opsWaitingHtml(ops) {
-  if (!ops.length) return "";
-  return `<div class="op-todo" role="note"><div class="op-todo-h">Waiting on you</div>` + ops.map(o =>
-    `<a href="#/ops/${o.id}">${esc(o.name)}</a> <span class="muted">${o.my_todo} payment${o.my_todo === 1 ? "" : "s"} waiting on you</span>`).join("<br>") + `</div>`;
+// One row per payment with its button (2026-12-05 critique: a count with no
+// direction, amount or person didn't help anyone pay).
+function opsWaitingHtml(ops, actions = true) {
+  const rows = ops.flatMap(o => (o.my_waiting || []).map(w => ({ o, w })));
+  if (!rows.length) return "";
+  const op = o => `<a href="#/ops/${o.id}">${esc(o.name)}</a>`;
+  return `<div class="op-todo" role="note"><div class="op-todo-h">Waiting on you (${rows.length})</div><ul class="op-todo-list">` +
+    rows.map(({ o, w }, i) => {
+      const amt = `<b>${esc(fmtAuec(w.amount))}</b>`;
+      const what = w.action === "send"
+        ? (w.disputed ? `Send the missing ${amt} to <b>${esc(w.who)}</b>` : `Send ${amt} to <b>${esc(w.who)}</b>`)
+        : w.sent ? `<b>${esc(w.who)}</b> sent you ${amt}` : `<b>${esc(w.who)}</b> sends you ${amt}`;
+      const label = w.action === "send" ? (o.session ? "Confirmed sent" : "Mark sent") : "Confirm received";
+      const btn = actions && w.can && !(w.action === "send" && w.disputed)
+        ? `<button type="button" class="ev-btn sm${i ? "" : " primary"}" data-wait="${i}">${label}</button>` : `<a class="ev-btn sm" href="#/ops/${o.id}">Open</a>`;
+      return `<li><span>${what} <span class="muted">· ${op(o)}</span></span>${btn}</li>`;
+    }).join("") + `</ul><span class="muted op-todo-msg" role="status" aria-live="polite"></span></div>`;
+}
+function bindOpsWaiting(ops, redraw) {
+  const rows = ops.flatMap(o => (o.my_waiting || []).map(w => ({ o, w })));
+  document.querySelectorAll("#ops-todo [data-wait]").forEach(b => b.onclick = async () => {
+    const { o, w } = rows[Number(b.dataset.wait)];
+    const body = { action: w.action === "send" ? "sent" : "received" };
+    if (w.tid) body.tid = w.tid;
+    else Object.assign(body, { from_roster: w.from_roster, to_roster: w.to_roster, amount: w.full });
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/ops/${o.id}${o.session ? "/session" : ""}/transfers/mark`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (!r.ok) throw await r.json().catch(() => ({}));
+      redraw();
+    } catch (err) {
+      b.disabled = false;
+      const m = document.querySelector("#ops-todo .op-todo-msg"); if (m) m.textContent = (err && err.detail) || "Couldn't mark it. Open the op and try there.";
+    }
+  });
+}
+// A closed op in Records: one line, not a full card.
+function opRecordRow(o) {
+  const chip = o.session ? "repeat runs" : o.event_id ? "event" : "one mission";
+  return `<a class="op-rec-row" href="#/ops/${o.id}"><span class="op-rec-name">${esc(o.name)}</span>` +
+    `<span class="muted">${esc(fmtEventTime(o.closed_at || o.ended_at || o.started_at || o.created_at))} · ${chip}` +
+    `${o.my_role === "runs" ? " · you ran it" : o.my_role === "on" ? " · you were on it" : ""}</span></a>`;
 }
 
 async function renderOpsHome() {
@@ -17195,31 +17685,44 @@ async function renderOpsHome() {
   const root = $("ops-root");
   root.innerHTML =
     `<div class="panel"><div class="ev-head"><h2 class="ev-screen-h">OPS</h2></div>` +
-    `<p class="ev-intro">Run a mission and keep an honest record of it: who was there, and every ` +
-    `change anyone made. Scheduled events start theirs from the event page (<b>Run mission</b>); ` +
-    `for a spur-of-the-moment op, start a quick op.</p>` +
-    `<div id="ops-todo"></div>` +
-    `<div class="ev-section-h">Running now</div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
-    `<div id="ops-settling"></div>` +
-    `<div class="ev-form-card op-quick"><div class="ev-section-h">Quick op</div>` +
+    `<p class="ev-intro">Run a mission and keep an honest record of it. Scheduled events start theirs with <b>Run mission</b>.</p>` +
+    // Start an op sits at the top so it never sinks below a growing list of
+    // running ops (user's call 2026-12-05).
+    `<form class="ev-form-card op-quick" id="op-q-form"><div class="ev-section-h" id="op-q-h">Start an op</div>` +
       `<div class="op-quick-row">` +
-      `<input id="op-q-name" class="ti" maxlength="120" placeholder="Name, e.g. Tuesday salvage" aria-label="Op name">` +
-      `<select id="op-q-tpl" aria-label="Template"><option value="">No template</option></select>` +
-      `<button class="ev-btn primary" id="op-q-go">Start quick op</button></div>` +
-      `<span id="op-q-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span></div></div>` +
-    `<div class="panel"><h2>🎲 LOOT ROLL</h2>` +
-      `<p class="ev-note">A rare drop and no op running? Roll for it on the spot. Everyone in the roll picks Need, Want or Pass on their own screen, and each roll can be checked right after. ` +
-      `Inside an op, use its Loot panel instead — it's the same tool.</p>` +
-      `<div class="op-quick-row" style="margin-top:8px;"><input id="lr-item" class="ti" maxlength="80" placeholder="What dropped? e.g. Behring S71" aria-label="Item">` +
+      `<input id="op-q-name" class="ti" maxlength="120" required placeholder="Name, e.g. Tuesday salvage" aria-label="Op name">` +
+      `<select id="op-q-tpl" class="ti" aria-label="Template (optional)"><option value="">No template (optional)</option></select></div>` +
+      // One question decides the kind (docs/mission-profit-tracker.md §4.1.1): One mission is today's
+      // quick op, pre-selected so anyone who used it before gets the same thing by pressing Start.
+      `<div class="op-q-modes" role="radiogroup" aria-labelledby="op-q-h">` +
+        `<label class="op-q-mode"><input type="radio" name="op-q-mode" value="one" checked>` +
+          `<span><b>One mission</b><span class="muted">One crew, one payout at the end.</span></span></label>` +
+        `<label class="op-q-mode"><input type="radio" name="op-q-mode" value="repeat">` +
+          `<span><b>Repeat runs</b><span class="muted">Same mission over and over. People come and go; each run's take is split among who was on it.</span></span></label>` +
+      `</div>` +
+      `<div class="op-quick-row"><button type="submit" class="ev-btn primary" id="op-q-go">Start</button>` +
+      `<span id="op-q-msg" class="muted op-q-msg" role="status" aria-live="polite"></span></div></form>` +
+    `<div id="ops-todo"></div>` +
+    `<div class="ev-section-h">Running now <span class="op-count" id="ops-active-n"></span></div><div id="ops-active"><p class="stat-empty">Loading…</p></div>` +
+    `<div id="ops-settling"></div>` +
+    `</div>` +
+    // An occasional tool: one line until it's wanted (2026-12-05 critique).
+    `<div class="panel"><h2>LOOT ROLL</h2>` +
+      `<div class="op-lr-line"><span class="muted">A rare drop and no op running? Roll for it on the spot.</span>` +
+        `<button type="button" class="ev-btn" id="lr-open" aria-expanded="false" aria-controls="lr-form">Roll for it</button></div>` +
+      `<div id="lr-form" hidden>` +
+      `<p class="ev-note">Everyone in the roll picks Need, Want or Pass on their own screen, and each roll can be checked right after. ` +
+      `Inside an op, use its Loot panel instead: it's the same tool.</p>` +
+      `<div class="op-quick-row op-lr-row"><input id="lr-item" class="ti" maxlength="80" placeholder="What dropped? e.g. Behring S71" aria-label="Item">` +
       `<button class="ev-btn primary" id="lr-go">Start roll</button></div>` +
-      `<div class="op-add-grid" style="margin-top:10px;">` +
-        `<div class="ev-field"><label for="lr-member">Who's in — org members</label><input id="lr-member" class="ti" autocomplete="off" placeholder="Type 2+ letters of a name">` +
+      `<div class="op-add-grid">` +
+        `<div class="ev-field"><label for="lr-member">Who's in: org members</label><input id="lr-member" class="ti" autocomplete="off" placeholder="Type 2+ letters of a name">` +
           `<div id="lr-hits" class="op-hits" role="listbox" hidden></div></div>` +
         `<div class="ev-field"><label for="lr-guest">…and guests</label><div class="op-guest-row"><input id="lr-guest" class="ti" maxlength="40" placeholder="Name">` +
           `<button class="ev-btn" id="lr-guest-add">Add</button></div></div></div>` +
-      `<div class="op-deps" id="lr-people" style="margin-top:8px;"></div>` +
+      `<div class="op-deps" id="lr-people"></div>` +
       `<details class="ev-form-card op-add"><summary class="ev-section-h">Mode: <span id="lr-mode-label">${esc(LOOT_MODE_WORD[(fullRules(null).loot || {}).mode] || "Random")}</span></summary>${lootEditorHtml("lr", fullRules(null).loot)}</details>` +
-      `<span id="lr-msg" class="muted" role="status" aria-live="polite" style="font-size:12px;"></span>` +
+      `<span id="lr-msg" class="muted op-q-msg" role="status" aria-live="polite"></span></div>` +
       `<div id="ops-rolls"></div></div>` +
     `<div class="panel"><h2>RECORDS</h2><div class="ev-boardbar"><span class="seg" role="group" aria-label="Which records">` +
       `<button id="ops-rec-all" class="on" aria-pressed="true">All</button>` +
@@ -17231,11 +17734,27 @@ async function renderOpsHome() {
     sel.insertAdjacentHTML("beforeend", (d.templates || []).map(t =>
       `<option value="${esc(t.id)}">${esc(t.name)}${t.builtin ? " (built-in)" : ""}</option>`).join(""));
   });
-  $("op-q-go").onclick = async () => {
-    const msg = $("op-q-msg"); msg.textContent = "Starting…";
+  $("lr-open").onclick = () => {
+    $("lr-form").hidden = false; $("lr-open").hidden = true;
+    $("lr-open").setAttribute("aria-expanded", "true"); $("lr-item").focus();
+  };
+  const qMode = () => (document.querySelector('input[name="op-q-mode"]:checked') || {}).value || "one";
+  // A template seeds an op's rules + contracts; a repeat-runs session has neither.
+  document.querySelectorAll('input[name="op-q-mode"]').forEach(x => x.onchange = () => {
+    $("op-q-tpl").hidden = qMode() === "repeat";
+    $("op-q-name").placeholder = qMode() === "repeat" ? "Name, e.g. Pyro cargo raid" : "Name, e.g. Tuesday salvage";
+  });
+  // A real form: Enter starts it, and it needs a name.
+  $("op-q-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $("op-q-msg");
+    if (!$("op-q-name").value.trim()) { msg.textContent = "Give it a name first."; $("op-q-name").focus(); return; }
+    msg.textContent = "Starting…";
+    const mode = qMode();
     try {
       const r = await fetch("/api/ops", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: $("op-q-name").value.trim(), template_id: $("op-q-tpl").value || null }) });
+        body: JSON.stringify({ name: $("op-q-name").value.trim(), mode,
+          template_id: mode === "one" ? ($("op-q-tpl").value || null) : null }) });
       if (!r.ok) throw await r.json().catch(() => ({}));
       location.hash = `#/ops/${(await r.json()).id}`;
     } catch (err) { msg.textContent = (err && err.detail) || "Couldn't start the op."; }
@@ -17250,18 +17769,43 @@ async function renderOpsHome() {
       // Settling isn't running: those ops get their own short list.
       const settling = ops.filter(o => o.phase === "settle");
       ops = ops.filter(o => o.phase !== "settle");
+      const mineFirst = l => [...l.filter(o => o.my_role), ...l.filter(o => !o.my_role)];
       if ($("ops-settling")) $("ops-settling").innerHTML = settling.length
-        ? `<div class="ev-section-h">Settling up</div>${settling.map(opCard).join("")}` : "";
+        ? `<div class="ev-section-h">Settling up <span class="op-count">${settling.length}</span></div>${mineFirst(settling).map(opCard).join("")}` : "";
+      if ($("ops-active-n")) $("ops-active-n").textContent = ops.length || "";
+      // Yours (you run it or you're on it) above everyone else's.
+      const yours = ops.filter(o => o.my_role), others = ops.filter(o => !o.my_role);
+      if ($(el)) $(el).innerHTML = !ops.length ? `<p class="stat-empty">${empty}</p>`
+        : (yours.length && others.length
+          ? `<div class="op-sub-h">Yours</div>${yours.map(opCard).join("")}<div class="op-sub-h">Others in the org</div>${others.map(opCard).join("")}`
+          : ops.map(opCard).join(""));
+      return;
     }
-    if ($(el)) $(el).innerHTML = ops.length ? ops.map(opCard).join("") : `<p class="stat-empty">${empty}</p>`;
+    // Records: one line each, the newest 10, then Show more.
+    if (!$(el)) return;
+    if (!ops.length) { $(el).innerHTML = `<p class="stat-empty">${empty}</p>`; return; }
+    let shown = 10;
+    const draw = () => {
+      $(el).innerHTML = `<div class="op-recs">${ops.slice(0, shown).map(opRecordRow).join("")}</div>` +
+        (ops.length > shown ? `<button type="button" class="ev-btn sm op-rec-more">Show ${Math.min(10, ops.length - shown)} more</button>` : "");
+      const more = $(el).querySelector(".op-rec-more");
+      if (more) more.onclick = () => { shown += 10; draw(); };
+    };
+    draw();
   };
-  opsWaitingOnMe().then(ops => { if ($("ops-todo")) $("ops-todo").innerHTML = opsWaitingHtml(ops); });
-  list("active", "ops-active", "Nothing running. Start a quick op below, or open an event and choose Run mission.");
-  list("closed", "ops-closed", "No records yet — a closed op lands here.");
+  const drawWaiting = () => opsWaitingOnMe().then(ops => {
+    if (!$("ops-todo")) return;
+    $("ops-todo").innerHTML = opsWaitingHtml(ops);
+    bindOpsWaiting(ops, () => { drawWaiting(); list("active", "ops-active", activeEmpty); });
+  });
+  const activeEmpty = "Nothing running. Start an op above, or open an event and choose Run mission.";
+  drawWaiting();
+  list("active", "ops-active", activeEmpty);
+  list("closed", "ops-closed", "No records yet. A closed op lands here.");
   const seg = (mine) => {
     $("ops-rec-all").classList.toggle("on", !mine); $("ops-rec-all").setAttribute("aria-pressed", String(!mine));
     $("ops-rec-mine").classList.toggle("on", mine); $("ops-rec-mine").setAttribute("aria-pressed", String(mine));
-    list(mine ? "mine" : "closed", "ops-closed", mine ? "You haven't been on a closed op yet." : "No records yet — a closed op lands here.");
+    list(mine ? "mine" : "closed", "ops-closed", mine ? "You haven't been on a closed op yet." : "No records yet. A closed op lands here.");
   };
   $("ops-rec-all").onclick = () => seg(false);
   $("ops-rec-mine").onclick = () => seg(true);
@@ -17283,6 +17827,8 @@ async function renderOpPage(id) {
     return;
   }
   if (opsSubRoute().id !== id) return;   // navigated away meanwhile
+  if (op.kind === "session") return drawSession(op);
+  sessionStopClock();
   drawOp(op);
 }
 
@@ -17809,6 +18355,58 @@ function opWarnText(w) {
   return w.key;
 }
 
+// One payment row of a payment list (an op's, or a repeat-runs session's —
+// both come from the server's _op_payments). `op.can_manage` only shapes the hint.
+// When a payment was marked: the time today, else the day and time.
+function txWhen(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? hm
+    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${hm}`;
+}
+
+function opTxRow(t, op) {
+  const short = t.disputed_at && !t.received_at && t.owed < t.amount;
+  // Repeat runs: the payer's Confirmed sent settles it (who + when shown);
+  // the recipient's confirm and a screenshot are optional extras.
+  const session = op.kind === "session";
+  const sentBy = t.sent_at ? ` <span class="muted">· ${t.sent_by_name ? esc(t.sent_by_name) + " " : ""}${esc(txWhen(t.sent_at))}</span>` : "";
+  const st = session && t.received_at ? `<span class="op-t-st done">✓ sent${sentBy} <span class="muted">· received ✓${t.received_by_name ? ` (marked by ${esc(t.received_by_name)})` : ""}</span></span>`
+    : session && t.done ? `<span class="op-t-st done" title="Marked sent by ${esc(t.sent_by_name || "the payer")}">✓ sent${sentBy}${t.proof ? ` <span class="muted">· screenshot</span>` : ""}</span>`
+    : t.received_at ? `<span class="op-t-st done">✓ received${t.received_by_name ? ` <span class="muted">(marked by ${esc(t.received_by_name)})</span>` : ""}</span>`
+    : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
+        (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
+        (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
+    : t.sent_at && t.level === "attested" ? `<span class="op-t-st" title="The payer attached a screenshot of the in-game transfer; the recipient hasn't confirmed yet">paid · screenshot</span>`
+    : t.sent_at ? `<span class="op-t-st">sent, awaiting confirmation</span>`
+    : `<span class="op-t-st muted">to send</span>`;
+  // Payment screenshots (repeat-runs sessions, #51 §4.7).
+  const shot = (t.proof_url ? `<a class="ev-btn sm" href="${esc(t.proof_url)}" target="_blank" rel="noopener">Screenshot</a>` : "") +
+    (t.can_proof ? `<button class="ev-btn sm${session ? " op-t-opt" : ""}" data-proof="${t.id}" title="Optional: a screenshot of the in-game transfer. Replaceable until they confirm.">${t.proof ? "Replace screenshot" : session ? "Add screenshot (optional)" : "Attach screenshot"}</button>` : "");
+  // A dispute is settled by the recipient confirming once they're whole, so
+  // the payer's row would otherwise sit there with nothing to do.
+  const missing = short ? esc(fmtAuec(t.owed)) : "what's missing";
+  const hint = t.disputed_at && !t.received_at && (t.mine_to_send || op.can_manage)
+    ? `<span class="op-t-hint">${t.mine_to_send ? `Send ${short ? "the missing " : ""}${missing} in-game` : `${esc(t.from_name)} sends ${short ? "the missing " : ""}${missing} in-game`}` +
+      `, then ${t.can_receive ? "mark it arrived" : `${esc(t.to_name)} confirms`}.</span>` : "";
+  const key = t.stored ? `data-tid="${t.id}"` : `data-from="${t.from_roster}" data-to="${t.to_roster}" data-amt="${t.amount}"`;
+  // A disputed payment asks the recipient the only two questions left.
+  const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send)
+      ? (session ? `<button class="ev-btn sm primary" data-tx="sent" ${key} title="Records that it was sent, with your name and the time">Confirmed sent</button>`
+        : `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>`) : "") +
+    (t.can_unsend ? `<button class="ev-btn sm" data-tx="unsend" ${key} title="Tapped by mistake? Puts it back to send.">Undo</button>` : "") +
+    (session && t.done && t.can_receive ? `<button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key} title="It didn't arrive, or not all of it">Didn't arrive…</button>` : "") +
+    (session && t.done ? "" : t.can_receive ? (t.disputed_at
+      ? `<button class="ev-btn sm primary" data-tx="received" ${key}>Rest arrived</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Still short…</button>`
+      : `<button class="ev-btn sm primary" data-tx="received" ${key}>${t.to_guest && !t.mine_to_receive ? "Mark received" : "Confirm received"}</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
+  return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b>${guestTag(t.from_guest)} → <b>${esc(t.to_name)}</b>${guestTag(t.to_guest)} ` +
+    (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
+      : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
+    ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
+    (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${shot}${acts}</span>${hint}</li>`;
+}
+
 function opPayoutPanel(op) {
   const manage = op.can_manage && op.phase !== "closed";
   const names = Object.fromEntries(op.roster.map(r => [r.id, r.name]));
@@ -17846,7 +18444,7 @@ function opPayoutPanel(op) {
     `<tr><td>${esc(names[x.roster_id] || "?")}</td><td class="num c-opt">${esc(OP_SHARE_WORD[x.weight] || x.weight)}</td>` +
     `<td class="num">${esc(fmtAuec(x.share))}</td><td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td>` +
     `<td class="num c-opt">${x.paid ? esc(fmtAuec(x.paid)) : "—"}</td>` +
-    `<td class="num ${x.balance > 0 ? "send" : x.balance < 0 ? "recv" : ""}">${x.balance > 0 ? "sends " + esc(fmtAuec(x.balance)) : x.balance < 0 ? "gets " + esc(fmtAuec(-x.balance)) : "even"}</td></tr>`).join("");
+    `<td class="num ${x.balance > 0 ? "send" : x.balance < 0 ? "recv" : ""}">${x.balance > 0 ? `<span aria-hidden="true">→ </span>sends ` + esc(fmtAuec(x.balance)) : x.balance < 0 ? "gets " + esc(fmtAuec(-x.balance)) : "even"}</td></tr>`).join("");
   const table = `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt">Share</th><th class="num">Their cut</th>` +
     `<th class="num c-opt">Holding</th><th class="num c-opt">Paid out</th><th class="num" title="What each person sends or gets, before any payment below is made">Sends / gets</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const totals = `<div class="op-pot"><span>Pot <b>${esc(fmtAuec(T.pot))}</b></span>` +
@@ -17858,32 +18456,7 @@ function opPayoutPanel(op) {
   const warns = sp.warnings.length ? `<ul class="op-warns">${sp.warnings.map(w => `<li>${esc(opWarnText(w))}</li>`).join("")}</ul>` : "";
   // Transfers
   const tx = op.transfers;
-  const txRow = t => {
-    const short = t.disputed_at && !t.received_at && t.owed < t.amount;
-    const st = t.received_at ? `<span class="op-t-st done">✓ received</span>`
-      : t.disputed_at ? `<span class="op-t-st bad" title="${esc(t.dispute_note || "")}">disputed` +
-          (t.disputed_arrived != null ? `: ${esc(fmtAuec(t.disputed_arrived))} arrived` : "") +
-          (t.dispute_note ? ` (${esc(t.dispute_note)})` : "") + `</span>`
-      : t.sent_at ? `<span class="op-t-st">sent, awaiting confirmation</span>`
-      : `<span class="op-t-st muted">to send</span>`;
-    // A dispute is settled by the recipient confirming once they're whole, so
-    // the payer's row would otherwise sit there with nothing to do.
-    const missing = short ? esc(fmtAuec(t.owed)) : "what's missing";
-    const hint = t.disputed_at && !t.received_at && (t.mine_to_send || op.can_manage)
-      ? `<span class="op-t-hint">${t.mine_to_send ? `Send ${short ? "the missing " : ""}${missing} in-game` : `${esc(t.from_name)} sends ${short ? "the missing " : ""}${missing} in-game`}` +
-        `, then ${t.can_receive ? "mark it arrived" : `${esc(t.to_name)} confirms`}.</span>` : "";
-    const key = t.stored ? `data-tid="${t.id}"` : `data-from="${t.from_roster}" data-to="${t.to_roster}" data-amt="${t.amount}"`;
-    // A disputed payment asks the recipient the only two questions left.
-    const acts = (t.can_send && !(t.mine_to_receive && !t.mine_to_send) ? `<button class="ev-btn sm" data-tx="sent" ${key}>Mark sent</button>` : "") +
-      (t.can_receive ? (t.disputed_at
-        ? `<button class="ev-btn sm primary" data-tx="received" ${key}>Rest arrived</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Still short…</button>`
-        : `<button class="ev-btn sm primary" data-tx="received" ${key}>Confirm received</button><button class="ev-btn sm" data-tx="dispute" data-amt-full="${t.amount}" ${key}>Dispute…</button>`) : "");
-    return `<li class="${t.mine_to_send || t.mine_to_receive ? "mine" : ""}"><span class="op-t-what"><b>${esc(t.from_name)}</b> → <b>${esc(t.to_name)}</b> ` +
-      (short ? `<span class="op-t-amt">${esc(fmtAuec(t.owed))}</span> <span class="muted">still owed of ${esc(fmtAuec(t.amount))}</span>`
-        : `<span class="op-t-amt">${esc(fmtAuec(t.amount))}</span>`) +
-      ` <button class="op-x" data-copy="${t.received_at ? t.amount : t.owed}" title="Copy ${short ? "the amount still owed" : "amount"}" aria-label="Copy ${short ? "the amount still owed" : "amount"}">⧉</button>` +
-      (t.correction ? ` <span class="op-tag" title="Handing back an overpayment — the pot or their share changed after they were paid">correction</span>` : "") + `</span>${st}<span class="op-t-acts">${acts}</span>${hint}</li>`;
-  };
+  const txRow = t => opTxRow(t, op);
   const planned = tx.filter(t => !t.stored), stored = tx.filter(t => t.stored);
   const txHtml = !tx.length
     ? `<p class="stat-empty">${op.ledger.some(e => !e.voided_at) ? "Everyone's even — no payments needed." : "Payments appear once money is logged."}</p>`
@@ -17984,7 +18557,11 @@ function bindOpMoney(op) {
     if (reason == null) return;
     opCall(`/api/ops/${op.id}/ledger/${b.dataset.void}/void`, opJson("POST", { reason: reason.trim() || null }));
   });
-  // transfers
+  bindOpTransfers(root, `/api/ops/${op.id}/transfers/mark`);
+}
+
+// Mark sent / confirm / dispute on a payment list, and the copy buttons.
+function bindOpTransfers(root, markUrl) {
   root.querySelectorAll("[data-tx]").forEach(b => b.onclick = async () => {
     const body = { action: b.dataset.tx };
     if (b.dataset.tid) body.tid = Number(b.dataset.tid);
@@ -18003,7 +18580,7 @@ function bindOpMoney(op) {
       body.arrived = arrived;
       if (note && note.trim()) body.note = note.trim();
     }
-    opCall(`/api/ops/${op.id}/transfers/mark`, opJson("POST", body));
+    opCall(markUrl, opJson("POST", body));
   });
   root.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => {
     try { navigator.clipboard.writeText(b.dataset.copy); opSay(`Copied ${Number(b.dataset.copy).toLocaleString()}.`); } catch {}
@@ -18023,7 +18600,7 @@ async function opReason(op, what) {
 // Results land beside the header's actions; when that's scrolled away (an
 // error from the Payout panel far below), a toast says it where you are.
 function opSay(t) {
-  const m = $("op-msg");
+  const m = $("op-msg") || $("rs-msg");
   if (!m) return;
   const r = m.getBoundingClientRect();
   if (!t || (r.bottom > 0 && r.top < innerHeight)) { m.textContent = t; return; }
@@ -18045,7 +18622,8 @@ async function opCall(url, opts, failMsg) {
     const r = await fetch(url, opts);
     if (!r.ok) throw await r.json().catch(() => ({}));
     const data = await r.json();
-    if (data && data.id && data.roster) drawOp(data);
+    if (data && data.kind === "session") drawSession(data);
+    else if (data && data.id && data.roster) drawOp(data);
     return data;
   } catch (err) { opSay((err && err.detail) || failMsg || "Couldn't save."); return null; }
 }
@@ -18070,7 +18648,7 @@ function wireHitKeys(input, hits) {
 }
 
 // Type-ahead member search for the add + deputy fields (op managers only).
-function bindOpMemberSearch(op, inputId, hitsId, onPick) {
+function bindOpMemberSearch(op, inputId, hitsId, onPick, onGuest) {
   const input = $(inputId), hits = $(hitsId);
   if (!input) return;
   wireHitKeys(input, hits);
@@ -18085,11 +18663,15 @@ function bindOpMemberSearch(op, inputId, hitsId, onPick) {
       hits.innerHTML = (d.members || []).length ? d.members.map(m =>
         `<button type="button" role="option" data-did="${esc(m.discord_id)}"${have.has(m.discord_id) && inputId === "op-add-member" ? " disabled" : ""}>` +
         `${esc(m.name)}${have.has(m.discord_id) && inputId === "op-add-member" ? " — on the roster" : ""}</button>`).join("")
-        : `<span class="muted">No match.</span>`;
+        : (onGuest ? "" : `<span class="muted">No match.</span>`);
+      // Someone who isn't in the app goes on as a guest, by name (#51 §4.9.2).
+      if (onGuest) hits.innerHTML += `<button type="button" role="option" data-guest="1">Add <b>${esc(q)}</b> as a guest <span class="muted">· not in the app</span></button>`;
       hits.hidden = false;
       hits.querySelectorAll("button[data-did]").forEach(b => b.onclick = () => {
         hits.hidden = true; input.value = ""; onPick(b.dataset.did);
       });
+      const g = hits.querySelector("button[data-guest]");
+      if (g) g.onclick = () => { hits.hidden = true; input.value = ""; onGuest(q); };
     }, 200);
   };
 }
@@ -18201,6 +18783,883 @@ function onOpPing(id) {
   if (!opCurrent || opCurrent.id !== id || $("ops-view").hidden) return;
   clearTimeout(opRefetchTimer);
   opRefetchTimer = setTimeout(() => { if (opsSubRoute().id === id) renderOpPage(id); }, 300);
+}
+
+// ---------- repeat runs session (#/ops/<id>, kind "session") ----------
+// docs/mission-profit-tracker.md §4.1–§4.4 (#51 slice 1). The day's farm: a
+// crew board where the leader taps people on and off (each tap = one stint
+// edge, server-side), "Run done" between runs, and the runs with the crew the
+// server derived from the stints. Every tap gets an 8 s toast with Undo and
+// "Earlier…" (5/15/30/60 min ago or an exact time) for a late tap. Times on
+// the wire are epoch seconds; `op.now` is the server clock, so the run timer
+// and "Earlier…" agree with it. Money (sales, payments) is slice 2.
+let sessionClock = null, sessionSkew = 0;
+let sessionLootLast = {};          // per session: the last item/unit/holder logged (§4.9.1)
+
+function sessionStopClock() {
+  clearInterval(sessionClock); sessionClock = null;
+  if ($("rs-toast")) $("rs-toast").classList.remove("show");   // a tap's Undo belongs to the board it came from
+}
+const sessNow = () => Date.now() / 1000 + sessionSkew;
+const sessHM = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// "33 s", "42 min", "1 h 05": h:mm read as minutes:seconds and looked frozen
+// between minutes, and "0:00" made a run logged after the fact look empty
+// (2026-12-05 critique).
+function sessDur(sec) {
+  if (!(sec >= 60)) return `${Math.max(0, Math.floor(sec || 0))} s`;
+  const m = Math.floor(sec / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+}
+
+function sessionTick() {
+  if (!$("rs-clock") || $("ops-view").hidden) return sessionStopClock();
+  const now = sessNow();
+  document.querySelectorAll("#ops-root [data-since]").forEach(el => {
+    el.textContent = sessDur(now - Number(el.dataset.since));
+  });
+}
+
+// A guest (§4.9.2): someone not in the app, added by name. Flagged wherever
+// their name shows; nobody can sign in as them.
+const GUEST_TAG = ` <span class="op-tag rs-guest-tag" title="Not in the app: added by name. A manager marks their payments received.">guest</span>`;
+const guestTag = g => g ? GUEST_TAG : "";
+
+function sessionChip(c, manage, runStart = 0) {
+  // An on chip times this run, so it agrees with the RUN clock beside it.
+  const body = c.on
+    ? `<span class="rs-dot" aria-hidden="true">●</span>${esc(c.name)}${guestTag(c.guest)} <span class="rs-t" data-since="${Math.max(c.since, runStart)}" title="Time on this run"></span>` +
+      (c.check ? ` <span class="rs-check" title="On 4 hours with no tap. Still on?">still on?</span>` : "")
+    : `<span class="rs-dot" aria-hidden="true">○</span>${esc(c.name)}${guestTag(c.guest)} <span class="rs-t">${c.since ? `left ${esc(sessHM(c.since))}` : ""}</span>`;
+  const cls = `rs-chip${c.on ? " on" : ""}${c.is_me ? " me" : ""}${c.guest ? " guest" : ""}`;
+  if (!manage) return `<span class="${cls}">${body}</span>`;
+  // A visible ✕ / + says the chip is a switch (2026-12-05: leaders couldn't
+  // tell that tapping a name checks them off).
+  return `<button type="button" class="${cls} tap" data-rs-tap="${c.roster_id}" data-rs-act="${c.on ? "off" : "on"}" ` +
+    `title="${c.on ? "Check off" : "Check back on"}" ` +
+    `aria-label="${esc(c.name)}${c.guest ? " (guest)" : ""}: ${c.on ? "on the run, tap to check off" : "off, tap to check back on"}">${body}` +
+    `<span class="rs-chip-x" aria-hidden="true">${c.on ? "✕" : "+"}</span></button>`;
+}
+
+// Who was on a run and whether it earned them a share (derived server-side).
+function sessionRunCrew(r, guests = new Set()) {
+  return r.crew.length ? `<table class="op-share-t rs-crew"><tbody>` + r.crew.map(c =>
+      `<tr><td>${esc(c.name)}${guestTag(guests.has(c.person_id))}</td><td class="muted">${esc(OP_ATT_WORD[c.attendance] || c.attendance || "")}</td>` +
+      `<td class="num">${sessDur(c.seconds)}</td><td>${c.share ? "1 share" : `<span class="muted">no share</span>`}</td></tr>`).join("") + `</tbody></table>`
+    : `<p class="muted">Nobody ${r.current ? "is" : "was"} on.</p>`;
+}
+
+function sessionRunRow(r, op, manage) {
+  const when = `${sessHM(r.started_at)}–${r.ended_at ? sessHM(r.ended_at) : "now"}`;
+  const len = sessDur((r.ended_at || op.now) - r.started_at);
+  const state = r.current ? `<span class="ev-phase ev-phase-live">Going</span>`
+    : r.state === "sold" ? `<span class="rs-state sold">sold · ${esc(fmtAuec(r.pot))}</span>`
+    : r.state === "part_sold" ? `<span class="rs-state part">part sold · ${esc(fmtAuec(r.pot))} so far</span>`
+    : r.no_take ? `<span class="rs-state">no take</span>` : `<span class="rs-state">unsold</span>`;
+  const crew = sessionRunCrew(r, new Set(op.crew.filter(c => c.guest).map(c => c.roster_id)));
+  const act = manage && (r.state === "unsold" || r.no_take)
+    ? `<button type="button" class="ev-btn" data-rs-notake="${r.id}" data-undo="${r.no_take ? 1 : ""}">${r.no_take ? "Undo No take" : "No take"}</button>` : "";
+  const tail = r.no_take ? "no shares" : r.current ? `${r.shares} with a share so far` : `${r.shares} with a share`;
+  const loot = r.loot || [];
+  const sum = loot.length ? ` · ${loot.slice(0, 2).map(x => esc(sessionLootLabel(x))).join(", ")}` +
+    (loot.length > 2 ? ` +${loot.length - 2} more` : "") : "";
+  const del = manage && r.can_delete && !r.current
+    ? `<button type="button" class="ev-btn sm" data-rs-rundel="${r.id}">Delete run…</button>` : "";
+  const addLoot = manage && op.phase !== "closed" && !r.no_take
+    ? `<button type="button" class="ev-btn sm" data-rs-lootadd="${r.id}">Log loot on #${r.n}</button>` : "";
+  // A card per run (2026-12-05 critique): the number is colored by state and
+  // the state tag says it in words. Runs with something left to sell open.
+  const st = r.no_take ? "notake" : r.state === "sold" ? "sold" : r.state === "part_sold" ? "part" : "unsold";
+  const openIt = st === "unsold" || st === "part";
+  return `<details class="rs-run rs-card s-${st}"${openIt ? " open" : ""}><summary><span class="rs-run-n">#${r.n}</span>${state}` +
+    `<span class="muted rs-run-meta">${esc(when)} · ${len} · ${tail}${sum}</span></summary>` +
+    `<div class="rs-run-body">${loot.length ? `<div class="rs-sub-h">Loot</div>${sessionLootList(loot)}` : ""}` +
+    `<div data-loot-box="${r.id}"></div>${crew}` +
+    (act || addLoot || del ? `<div class="rs-run-acts">${addLoot}${act}${del}${act ? `<span class="muted">No take: nothing was earned (wipe, crash). It stays on the record.</span>` : ""}</div>` : "") +
+    `</div></details>`;
+}
+
+const OP_ATT_WORD = { present: "whole run", late: "joined late", left_early: "left early" };
+
+function drawSession(op) {
+  opCurrent = op;
+  sessionSkew = op.now - Date.now() / 1000;
+  if (op.phase !== "live") sessionStopClock();
+  const live = op.phase === "live", manage = op.can_manage && live;
+  const on = op.crew.filter(c => c.on), off = op.crew.filter(c => !c.on);
+  const cur = op.runs.find(r => r.current);
+  const earlier = op.runs.filter(r => !r.current).reverse();
+  // Four sections, each its own panel (2026-12-05 critique: the page was one
+  // surface that ran together): THIS RUN (people + loot, all the live
+  // actions) · RUNS (one card per run) · MONEY · RECORD.
+  const head = `<div class="panel rs-top"><a class="ev-back" href="#/ops">← Ops</a>` +
+    `<div class="rs-head"><div><h2 class="ev-screen-h">${esc(op.name)}</h2>` +
+      `<div class="ev-meta"><span class="ev-chip">repeat runs</span> leader: ${esc(op.organizer_name)} · started <span class="rs-nw">${esc(sessHM(op.started_at))}</span>` +
+      (op.ended_at ? ` · ended <span class="rs-nw">${esc(sessHM(op.ended_at))}</span>` : "") + `</div></div>` +
+      (cur ? `<div class="rs-run-now">RUN ${cur.n} · <span id="rs-clock" data-since="${cur.started_at}"></span></div>`
+           : `<div class="rs-run-now">${op.phase === "closed" ? "CLOSED" : "ENDED"}<span id="rs-clock" hidden></span></div>`) + `</div>` +
+    sessionYouHtml(op) + `</div>`;
+  const crewHint = manage ? (on.length ? " · tap a name to check them off" : "") : "";
+  const now = live && cur ? `<section class="panel rs-sec rs-live" aria-labelledby="rs-h-now">` +
+      `<div class="rs-sec-h"><h3 class="rs-h" id="rs-h-now">Run ${cur.n}</h3>` +
+      // On a phone this pins to the bottom of the screen with the clock, so
+      // the one tap a leader makes every run is always in reach.
+      (manage ? `<div class="rs-dock"><span class="rs-dock-clock" aria-hidden="true">RUN ${cur.n} · <span data-since="${cur.started_at}"></span></span>` +
+        `<button type="button" class="ev-btn primary rs-big" id="rs-done">Run done</button></div>` : "") + `</div>` +
+      (manage ? `<p class="muted rs-note rs-note-top">Run done ends run ${cur.n} and starts ${cur.n + 1} with whoever is on.</p>` : "") +
+      `<h4 class="rs-sub-h">On the run (${on.length})${crewHint}</h4>` +
+      `<div class="rs-chips">${on.length ? on.map(c => sessionChip(c, manage, cur.started_at)).join("")
+        : `<span class="muted">Nobody's on.${manage && off.length ? " Tap a name below to check them in." : ""}</span>`}</div>` +
+      (off.length ? `<h4 class="rs-sub-h">Off · seen today${manage ? " · tap a name to check them back on" : ""}</h4>` +
+        `<div class="rs-chips">${off.map(c => sessionChip(c, manage)).join("")}</div>` : "") +
+      (manage ? `<div class="ev-field rs-add"><label for="rs-add">Add someone</label>` +
+        `<input id="rs-add" class="ti" autocomplete="off" placeholder="Name (2+ letters)">` +
+        `<div id="rs-add-hits" class="op-hits" role="listbox" hidden></div></div>` : "") +
+      `<div class="rs-sec-h rs-loot-h"><h4 class="rs-sub-h">Loot this run</h4>` +
+      (manage ? `<button type="button" class="ev-btn rs-big" id="rs-loot">Log loot</button>` : "") + `</div>` +
+      `<div data-loot-box="${cur.id}"></div>` +
+      ((cur.loot || []).length ? sessionLootList(cur.loot, manage)
+        : `<p class="muted rs-note rs-loot-empty">${manage ? "Nothing yet. Log loot as you pick it up, so you know what to sell later." : "Nothing logged yet."}</p>`) +
+      (manage && cur.can_delete ? `<p class="rs-undo-line muted">Tapped Run done by mistake? ` +
+        `<button type="button" class="rs-link" data-rs-rundel="${cur.id}">Delete run ${cur.n}</button> merges it back into run ${cur.n - 1}.</p>` : "") +
+      `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>` +
+      (op.can_manage ? `<div class="rs-end"><button type="button" class="ev-btn" id="rs-end">End session</button>` +
+        `<span class="muted">Done for the day? Ends this run and checks everyone off. Selling and paying carry on after.</span></div>` : "") +
+    `</section>` : "";
+  const crewOnly = live && !op.can_manage
+    ? `<p class="muted rs-note">The leader checks people on and off and logs the loot.</p>` : "";
+  const runs = `<section class="panel rs-sec" aria-labelledby="rs-h-runs">` +
+      `<div class="rs-sec-h"><h3 class="rs-h" id="rs-h-runs">${live ? "Earlier runs" : "Runs"}</h3>` +
+      (earlier.length ? `<span class="muted rs-count">${earlier.length}</span>` : "") + `</div>` +
+      (live ? "" : `<span id="rs-msg" class="muted" role="status" aria-live="polite"></span>`) + crewOnly +
+      (earlier.length ? `<div class="rs-cards">${earlier.map(r => sessionRunRow(r, op, op.can_manage)).join("")}</div>`
+        : `<p class="muted rs-note">None yet. Tap <b>Run done</b> when a run ends; the next one starts with whoever is on.</p>`) +
+      `<p class="muted rs-note">Everyone on a run gets one equal share of it, late or not.${op.can_manage ? " Fix someone's time on the Timeline." : ""}</p>` +
+    `</section>`;
+  // After End session the page is about paying out: Money comes first and
+  // carries Close / Reopen at its foot.
+  const endBlock =
+    (op.can_manage && op.phase === "settle" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn primary" id="rs-close">Close session</button>` +
+      `<span class="muted">Makes the record final${op.receipts ? " and posts the receipt to Discord" : ""}. Payments can still be marked after.</span></div>` : "") +
+    (op.can_manage && op.phase === "closed" ? `<div class="rs-acts rs-end"><button type="button" class="ev-btn" id="rs-reopen">Reopen…</button>` +
+      `<span class="muted">Closed. Payments can still be marked; reopen to fix a sale or the timeline.</span></div>` : "");
+  const record = `<section class="panel rs-sec rs-rec" aria-labelledby="rs-h-rec"><h3 class="rs-h" id="rs-h-rec">Record</h3>` +
+    sessionTimelineHtml(op) +
+    `<details class="op-sub"><summary class="ev-section-h">Log (${op.log.length})</summary><ul class="op-log">` +
+      op.log.slice().reverse().map(e => `<li><time datetime="${esc(e.at)}">${esc(fmtEventTime(e.at))}</time> <span><b>${esc(e.actor_name)}</b> ${esc(e.text)}` +
+        (e.reason ? ` <span class="op-reason">— “${esc(e.reason)}”</span>` : "") + `</span></li>`).join("") +
+    `</ul></details>` + sessionDeleteHtml(op) + `</section>`;
+  const money = sessionMoneyHtml(op, endBlock);
+  $("ops-root").innerHTML = `<div class="rs${manage && cur ? " has-dock" : ""}">${head}` +
+    (live ? `${now}${runs}${money}` : `${money}${runs}`) + `${record}</div>`;
+  const fold = document.querySelector("#rs-money .rs-fold");
+  if (fold) fold.ontoggle = () => { sessionMoneyOpen[op.id] = fold.open; };
+  sessionTick();
+  if (!sessionClock && $("rs-clock")) sessionClock = setInterval(sessionTick, 1000);
+  bindSession(op);
+}
+
+// Delete the whole session (user's call 2026-12-05: test runs, mistakes and
+// stale sessions mustn't pile up). Whoever runs it, until it's closed; an
+// admin any time. Quiet, at the foot of the record, with what it takes.
+function sessionOnRecord(op) {
+  const m = op.money;
+  return { runs: op.runs.length, sales: m.sales.filter(e => !e.voided_at).length,
+    loot: op.runs.reduce((a, r) => a + (r.loot || []).length, 0),
+    sent: m.transfers.filter(t => t.stored).length };
+}
+function sessionDeleteHtml(op) {
+  if (!op.can_discard) return "";
+  const k = sessionOnRecord(op);
+  const bits = [k.runs > 1 && `${k.runs} runs`, k.loot && `${k.loot} loot line${k.loot === 1 ? "" : "s"}`,
+    k.sales && `${k.sales} sale${k.sales === 1 ? "" : "s"} and expenses`, k.sent && `${k.sent} marked payment${k.sent === 1 ? "" : "s"}`].filter(Boolean);
+  const what = op.phase === "closed" ? "Admin housekeeping: removes this closed session for good"
+    : bits.length ? `Removes it for good, with ${bits.join(", ")}` : "Started by mistake or a test? Removes it for good";
+  return `<div class="rs-end rs-del"><button type="button" class="ev-btn danger" id="rs-discard">Delete session…</button>` +
+    `<span class="muted">${esc(what)}.${op.receipts && op.phase === "closed" ? " A receipt already posted to Discord stays there." : ""}</span>` +
+    `<span class="rs-pay-err" id="rs-del-msg" role="status"></span></div>`;
+}
+
+// A crew member's first question is "what do I get, and has it been sent?"
+// (2026-12-05 critique): one readout row at the top for anyone who isn't
+// running the session. Leaders read the Money section instead.
+function sessionYouHtml(op) {
+  const m = op.money, me = m && m.my_roster_id;
+  if (!m || me == null || op.can_manage) return "";
+  const row = m.people.find(p => p.roster_id === me);
+  if (!row) return "";
+  const inc = m.transfers.filter(t => t.to_roster === me), out = m.transfers.filter(t => t.from_roster === me);
+  const sent = inc.filter(t => t.done);
+  const tile = (label, value, small = "", primary = false) =>
+    `<div class="readout${primary ? " primary" : ""}"><div class="label">${esc(label)}</div>` +
+    `<div class="value">${value}${small ? ` <small>${small}</small>` : ""}</div></div>`;
+  const tiles = [tile("You earned", esc(row.share.toLocaleString()), "aUEC", true)];
+  if (row.left < 0) tiles.push(tile("Still to get", esc((-row.left).toLocaleString()), "aUEC"));
+  else if (row.left > 0) tiles.push(tile("You send", esc(row.left.toLocaleString()), "aUEC"));
+  if (sent.length) {
+    const last = sent[sent.length - 1];
+    tiles.push(tile("Sent to you", esc(sent.reduce((a, t) => a + t.amount, 0).toLocaleString()),
+      `aUEC · ${esc(last.sent_by_name || last.from_name)} ${esc(txWhen(last.sent_at))}`));
+  } else if (!inc.length && !out.length && row.share) {
+    tiles.push(tile("Payments", "Settled", ""));
+  }
+  // Show how "still to get / you send" is made up, so two big numbers never
+  // seem to disagree (critique). Only printed when the parts add up exactly.
+  const f = n => esc(Number(n).toLocaleString());
+  const recv = inc.filter(t => t.done).reduce((a, t) => a + t.amount, 0);
+  const paid = out.filter(t => t.done).reduce((a, t) => a + t.amount, 0);
+  const parts = [[row.share, "your share"], [row.paid_back || 0, "expenses paid back"], [row.kept || 0, "kept"],
+    [-(row.held || 0), "you're holding"], [-recv, "already sent to you"], [paid, "you've sent"]].filter(([n]) => n);
+  const total = parts.reduce((a, [n]) => a + n, 0);
+  const sum = parts.length > 1 && row.left && total === -row.left
+    ? `<p class="rs-sum">${parts.map(([n, w], i) => `${i ? (n < 0 ? " − " : " + ") : ""}${f(Math.abs(n))} ${w}`).join("")} = <b>${f(Math.abs(total))} ${total > 0 ? "to get" : "to send"}</b></p>` : "";
+  // Their own payments, where they can act on them (was ~2,000 px down).
+  const mine = [...inc, ...out].filter(t => !t.done || t.can_receive);
+  return `<div class="readouts op-readouts rs-you">${tiles.join("")}</div>${sum}` +
+    (mine.length ? `<ol class="op-tx rs-you-tx">${mine.map(t => opTxRow(t, op)).join("")}</ol>` : "");
+}
+
+// MONEY (#51 slice 2): sales and expenses across runs, who gets what, and the
+// session's ONE payment list (the same rows and buttons as an op's payments).
+const sessionMoneyOpen = {};
+function sessionMoneyHtml(op, endBlock = "") {
+  const m = op.money, T = m.totals, live = op.phase === "live";
+  const done = op.runs.filter(r => !r.current && !r.no_take);
+  const sellable = done.some(r => r.shares);
+  // Say what's actually missing: a finished run, or anyone with a share of one.
+  const why = !done.length ? "Sales go on finished runs. Tap <b>Run done</b> first."
+    : "Nobody has a share of a finished run yet, so there's no one to pay. Fix the stretches on the Timeline if someone was on.";
+  const record = m.can_record
+    // One primary per phase: while a run is live that's Run done.
+    ? `<div class="rs-acts"><button type="button" class="ev-btn${live ? "" : " primary"}" id="rs-sale"${sellable ? "" : " disabled"}>Record a sale</button>` +
+      `<button type="button" class="ev-btn" id="rs-expense"${sellable ? "" : " disabled"}>Record an expense</button>` +
+      (sellable ? "" : `<span class="muted">${why}</span>`) + `</div>` +
+      `<div id="rs-sale-box" hidden></div>` : "";
+  const sales = m.sales.length ? `<ol class="op-ledger">` + m.sales.slice().reverse().map(e =>
+    `<li class="${e.voided_at ? "void" : ""}"><span class="op-l-amt ${e.kind}">${e.kind === "expense" ? "−" : "+"}${esc(fmtAuec(e.amount))}</span>` +
+    `<span>${e.kind === "expense" ? esc(e.category || "expense") + " paid by" : "sale held by"} <b>${esc(e.name)}</b> · ` +
+    `run${e.runs.length > 1 ? "s" : ""} ${e.runs.map(n => (e.uneven ? `#${n} (${esc(fmtAuec(e.parts[n]))})` : `#${n}`)).join(", ")}` +
+    ((e.loot || []).length ? ` · ${e.loot.map(esc).join(", ")}` : "") +
+    (e.kind === "income" ? (e.closes ? ((e.loot || []).length ? "" : " · sold everything") : " · part of it") : "") +
+    (e.note ? ` — ${esc(e.note)}` : "") + ` <span class="muted">· by ${esc(e.entered_by_name)}</span>` +
+    (e.voided_at ? ` <span class="op-reason">voided${e.void_reason ? ` — “${esc(e.void_reason)}”` : ""}</span>` : "") + `</span>` +
+    (e.can_void ? `<button class="op-x" data-rs-void="${e.id}" title="Void (stays on the record)" aria-label="Void">✕</button>` : "") + `</li>`).join("") + `</ol>`
+    : `<p class="muted rs-note">No sales yet. When cargo sells, record it here and tick the loot or runs it came from.</p>`;
+  // Zero left only means "settled" once every payment to/from them is confirmed.
+  const waiting = x => m.transfers.some(t => t.stored && !t.done && (t.to_roster === x.roster_id || t.from_roster === x.roster_id));
+  const left = x => x.left > 0 ? `<span aria-hidden="true">→ </span>sends ${esc(fmtAuec(x.left))}`
+    : x.left < 0 ? `gets ${esc(fmtAuec(-x.left))}`
+    : waiting(x) ? `<span class="muted" title="A payment to or from them is disputed">disputed</span>` : `<span class="muted">settled</span>`;
+  const paidOut = x => !x.paid ? "—" : esc(fmtAuec(x.paid_back)) +
+    (x.paid !== x.paid_back ? ` <span class="muted" title="The rest is on runs that haven't sold yet">of ${esc(fmtAuec(x.paid))}</span>` : "");
+  const people = m.people.length ? `<div class="op-split-wrap"><table class="op-split"><thead><tr><th>Who</th><th class="num c-opt" title="Finished runs they had a share of">Runs</th>` +
+    `<th class="num">Earned</th><th class="num c-opt">Holding</th><th class="num c-opt" title="Expenses they paid that are paid back to them">Paid back</th><th class="num">Still</th></tr></thead><tbody>` +
+    m.people.map(x => `<tr class="${x.is_me ? "mine" : ""}"><td>${esc(x.name)}${guestTag(x.guest)}</td><td class="num c-opt">${x.runs}</td>` +
+      `<td class="num rs-earned" data-rs-payrow="${x.roster_id}">${esc(fmtAuec(x.share))}` +
+      (x.fixed ? ` <span class="rs-fixed" title="${esc(x.fixed_reason || "Typed in by the leader. Everyone else shares the rest.")}">set</span>` : "") +
+      (m.can_set_pay ? `<button type="button" class="rs-tbtn rs-paybtn" data-rs-pay="${x.roster_id}" aria-label="Change what ${esc(x.name)} gets" title="Change what ${esc(x.name)} gets">✎</button>` : "") +
+      `${x.kept ? ` <span class="muted" title="Money on a run nobody had a share of stays with whoever holds it">+${esc(fmtAuec(x.kept))} kept</span>` : ""}` +
+      (x.paid_back ? `<span class="rs-narrow muted">+${esc(fmtAuec(x.paid_back))} paid back</span>` : "") + `</td>` +
+      `<td class="num c-opt">${x.held ? esc(fmtAuec(x.held)) : "—"}</td><td class="num c-opt">${paidOut(x)}</td>` +
+      `<td class="num ${x.left > 0 ? "send" : x.left < 0 ? "recv" : ""}">${left(x)}</td></tr>`).join("") + `</tbody></table></div>` : "";
+  const tx = m.transfers, stored = tx.filter(t => t.stored), planned = tx.filter(t => !t.stored);
+  const pay = !tx.length ? (m.sales.some(e => !e.voided_at) ? `<p class="muted">Everyone's even — no payments needed.</p>` : "")
+    : `<ol class="op-tx">${stored.map(t => opTxRow(t, op)).join("")}${planned.map(t => opTxRow(t, op)).join("")}</ol>` +
+      (op.can_manage || tx.some(t => t.can_send) ? `<p class="ev-note">One list for the whole session. Pay in-game, then tap <b>Confirmed sent</b>: it records who and when. A screenshot is optional. A marked payment stays put and the rest update as sales come in.</p>` : "");
+  // The unit rides the label so three figures fit a phone row.
+  const ro = (label, n) => `<div class="readout"><div class="label">${esc(label)} · aUEC</div>` +
+    `<div class="value">${esc(Number(n).toLocaleString())}</div></div>`;
+  const f = n => esc(Number(n).toLocaleString());
+  const toSplit = T.pot + (m.held_expenses || 0) - (m.unplaced || 0);
+  const counted = T.expenses - (m.held_expenses || 0);
+  // The sum, written out (critique: "To split" never matched Sold − Expenses
+  // on screen when some expenses wait for an unsold run).
+  const sum = T.income || T.expenses ? `<p class="rs-sum">${f(T.income)} sold` +
+    (counted ? ` − ${f(counted)} expenses` : "") + (m.unplaced ? ` − ${f(m.unplaced)} kept by the holder` : "") +
+    ` = <b>${f(toSplit)} to split</b></p>` : "";
+  const warns = m.unplaced || m.held_expenses ? `<ul class="op-warns">` +
+    (m.held_expenses ? `<li>${f(m.held_expenses)} more in expenses is on runs that haven't sold yet. It comes off when they sell, and whoever paid it gets it back then.</li>` : "") +
+    (m.unplaced ? `<li>${f(m.unplaced)} is on a run nobody had a share of, so it stays with whoever holds it.</li>` : "") + `</ul>` : "";
+  const who = people ? `<h4 class="rs-sub-h">Who gets what</h4>` +
+      (m.fixed_ignored ? `<ul class="op-warns"><li>The amounts you typed in don't fit what there is to split any more, so everyone's back on the normal split. Type them again if you still want them.</li></ul>` : "") +
+      (m.can_set_pay ? `<p class="muted rs-note">Tap ✎ to type what someone gets. Everyone else shares the rest. Changing times on the Timeline works too.` +
+        ((m.others || []).length ? ` <select class="ti rs-pay-other" id="rs-pay-other" aria-label="Pay someone who isn't listed"><option value="">Pay someone not listed…</option>` +
+          m.others.map(o => `<option value="${o.roster_id}">${esc(o.name)}</option>`).join("") + `</select>` : "") + `</p>` : "") +
+      people : "";
+  const ledger = (m.sales.length ? `<h4 class="rs-sub-h">Sales and expenses</h4>` : "") + sales;
+  // Only the NEXT payment to send is the primary button; the rest stay quiet.
+  let firstSend = true;
+  const payQuiet = pay.replace(/class="ev-btn sm primary" data-tx="sent"/g,
+    m0 => firstSend ? (firstSend = false, m0) : 'class="ev-btn sm" data-tx="sent"');
+  const payments = tx.length || m.sales.length ? `<h4 class="rs-sub-h">Payments</h4>${payQuiet}` : "";
+  const open = `<section class="panel rs-sec" id="rs-money" aria-labelledby="rs-h-money"><h3 class="rs-h" id="rs-h-money">Money</h3>`;
+  // While a run is live the job is running it: money is one line, the sale
+  // buttons, and the rest folded (open if the leader opened it).
+  if (live) {
+    const n = tx.filter(t => !t.done).length;
+    const what = [m.sales.length && "sales and expenses", people && "who gets what",
+      tx.length && (n ? `${n} payment${n === 1 ? "" : "s"} to send` : "payments")].filter(Boolean);
+    return open + (sum || `<p class="muted rs-note rs-note-top">Nothing sold yet.</p>`) + record +
+      (what.length ? `<details class="rs-fold"${sessionMoneyOpen[op.id] ? " open" : ""}><summary>Show ${esc(what.join(", "))}</summary>` +
+        warns + payments + who + ledger + `</details>` : "") + `</section>`;
+  }
+  return open +
+    (T.income || T.expenses ? `<div class="readouts op-readouts rs-money-ro">` + ro("Sold", T.income) +
+      (T.expenses ? ro("Expenses", T.expenses) : "") + ro("To split", toSplit) + `</div>` : "") +
+    sum + warns + payments + record + who + ledger + endBlock + `</section>`;
+}
+
+// The sale / expense form: amount, who holds it, the runs it covers (unsold and
+// part-sold ticked), "sells everything", and an optional uneven split per run.
+// LOOT LOG (#51 §4.9.1): what each run picked up, before it sells. No price.
+function sessionLootLabel(x) {
+  const q = Number.isInteger(x.qty) ? x.qty.toLocaleString() : String(x.qty);
+  return `${q} ${x.unit === "scu" ? "SCU" : (x.qty === 1 ? "piece" : "pieces")} ${x.item}`;
+}
+function sessionLootList(lines, again = false) {
+  const last = again ? lines.filter(x => !x.sold && x.can_edit).pop() : null;
+  return `<ul class="rs-loot-list">` + lines.map(x =>
+    `<li class="${x.sold ? "sold" : ""}"><span><b>${esc(sessionLootLabel(x))}</b>` +
+    (x.holder_name ? ` <span class="muted">· ${esc(x.holder_name)}'s ship</span>` : "") +
+    (x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : "") + `</span>` +
+    (x.sold ? `<span class="rs-state sold">sold</span>` : "") +
+    (last && x.id === last.id ? `<button type="button" class="ev-btn sm" data-rs-lootagain="${x.id}" title="Log the same again: one tap, then Save">Same again</button>` : "") +
+    (x.can_edit ? `<span class="rs-loot-acts"><button type="button" class="op-x" data-rs-lootedit="${x.id}" title="Change or move to another run" aria-label="Edit ${esc(x.item)}">✎</button>` +
+      `<button type="button" class="op-x" data-rs-lootdel="${x.id}" title="Delete" aria-label="Delete ${esc(x.item)}">✕</button></span>` : "") +
+    `</li>`).join("") + `</ul>`;
+}
+
+function sessionLootForm(op, runId, line, again) {
+  const box = document.querySelector(`[data-loot-box="${runId}"]`);
+  if (!box) return;
+  const sb = $("rs-sale-box");                     // one form open at a time
+  if (sb) { sb.hidden = true; sb.innerHTML = ""; }
+  document.querySelectorAll("[data-loot-box]").forEach(b => { if (b !== box) b.innerHTML = ""; });
+  const last = sessionLootLast[op.id] || {};
+  const me = op.money.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
+  const src = line || again;                       // editing, or "same again"
+  const holder = src ? src.holder_roster : (last.holder ?? me ?? (lead && lead.roster_id));
+  const unit = src ? src.unit : (last.unit || "scu");
+  const runs = op.runs.filter(r => !r.no_take).slice().reverse();
+  box.innerHTML = `<div class="ev-form-card rs-sale rs-loot-form"><div class="ev-section-h">${line ? "Change loot" : "Log loot"}</div>` +
+    `<div class="op-quick-row">` +
+    `<input id="rs-l-qty" class="ti" type="number" min="0" step="any" placeholder="How much" aria-label="How much" value="${src ? src.qty : ""}">` +
+    `<select id="rs-l-unit" class="ti" aria-label="Unit"><option value="scu"${unit === "scu" ? " selected" : ""}>SCU</option><option value="pcs"${unit === "pcs" ? " selected" : ""}>pieces</option></select>` +
+    // The org's item list (the same picker as inventory and goals), so the
+    // same cargo has one name across runs and apps. Free text still saves.
+    `<div class="poi-pick rs-l-pick"><input id="rs-l-item" class="ti" maxlength="60" autocomplete="off" placeholder="What, e.g. Gold" aria-label="What it is" value="${esc(src ? src.item : (last.item || ""))}"></div></div>` +
+    `<p class="muted rs-l-hint" id="rs-l-hint"></p>` +
+    `<div class="op-quick-row"><label class="rs-s-lab">ship <select id="rs-l-who" class="ti" aria-label="Whose ship it's in"><option value="">not set</option>` +
+      op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === holder ? " selected" : ""}>${esc(c.name)}'s ship</option>`).join("") + `</select></label>` +
+    `<label class="rs-s-lab">from <select id="rs-l-run" class="ti" aria-label="Which run">` +
+      runs.map(r => `<option value="${r.id}"${r.id === runId ? " selected" : ""}>run #${r.n}${r.current ? " (this run)" : ""}</option>`).join("") + `</select></label></div>` +
+    `<input id="rs-l-note" class="ti" maxlength="120" placeholder="Note (optional)" aria-label="Note" value="${esc(line && line.note ? line.note : "")}">` +
+    `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-l-save">Save</button>` +
+    `<button type="button" class="ev-btn" id="rs-l-cancel">Cancel</button><span class="muted" id="rs-l-msg" role="status"></span></div></div>`;
+  const empty = box.parentElement.querySelector(".rs-loot-empty");
+  if (empty) empty.hidden = true;
+  const itemIn = $("rs-l-item"), hint = $("rs-l-hint");
+  attachCatalogPicker(itemIn.parentElement, it => {
+    $("rs-l-unit").value = String(it.unit || "").toUpperCase() === "SCU" ? "scu" : "pcs";
+    hint.textContent = "";
+  });
+  // Steer to known names: a typed name that matches a list item (any case)
+  // snaps to it; anything else saves as typed, with a nudge to the list.
+  let typed = false;
+  itemIn.addEventListener("input", () => { typed = true; hint.textContent = ""; });
+  itemIn.addEventListener("blur", async () => {
+    const v = itemIn.value.trim();
+    if (!typed || !v || itemIn.dataset.itemId) return;
+    try {
+      const hits = ((await fetch(`/api/catalog?q=${encodeURIComponent(v)}`).then(r => r.json())) || {}).items || [];
+      const same = hits.find(h => h.name.toLowerCase() === v.toLowerCase());
+      if (same) {
+        itemIn.value = same.name; itemIn.dataset.itemId = same.item_id;
+        $("rs-l-unit").value = String(same.unit || "").toUpperCase() === "SCU" ? "scu" : "pcs";
+      } else if (itemIn.value.trim() === v) {
+        hint.textContent = hits.length
+          ? `“${v}” isn't on the item list. Pick a match from the list to keep names the same, or keep it as typed.`
+          : `“${v}” isn't on the item list. It saves as typed.`;
+      }
+    } catch {}
+  });
+  // Logging the same cargo again takes one number: the item is remembered.
+  // What's it? first; once an item is remembered, logging more of it is one number.
+  if (again) $("rs-l-save").focus();
+  else (line || last.item ? $("rs-l-qty") : $("rs-l-item")).focus();
+  box.querySelectorAll("input").forEach(i => i.addEventListener("keydown", e => {
+    // The item picker uses Enter to pick a suggestion; that one doesn't save.
+    if (e.key === "Enter" && !e.defaultPrevented) { e.preventDefault(); $("rs-l-save").click(); }
+  }));
+  $("rs-l-cancel").onclick = () => { box.innerHTML = ""; if (empty) empty.hidden = false; };
+  $("rs-l-save").onclick = async () => {
+    const qty = Number($("rs-l-qty").value), item = $("rs-l-item").value.trim();
+    if (!(qty > 0)) { $("rs-l-msg").textContent = "How much? Give a number."; return; }
+    if (!item) { $("rs-l-msg").textContent = "Say what it is."; return; }
+    const who = $("rs-l-who").value;
+    const body = { item, qty, unit: $("rs-l-unit").value, roster_id: who ? Number(who) : null,
+                   run_id: Number($("rs-l-run").value), note: $("rs-l-note").value.trim() };
+    $("rs-l-save").disabled = true;
+    try {
+      const v = line ? await sessionPost(op, `/loot/${line.id}`, body, "PUT") : await sessionPost(op, "/loot", body);
+      sessionLootLast[op.id] = { item, unit: body.unit, holder: body.roster_id };
+      drawSession(v);
+    } catch (err) { $("rs-l-save").disabled = false; $("rs-l-msg").textContent = err.message; }
+  };
+}
+
+function sessionSaleForm(op, kind) {
+  const box = $("rs-sale-box"), m = op.money, sale = kind === "income";
+  document.querySelectorAll("[data-loot-box]").forEach(b => { b.innerHTML = ""; });   // one form at a time
+  const all = op.runs.filter(r => !r.current && !r.no_take && r.shares).reverse();
+  // A fully sold run rarely gets another sale: tucked away, not offered.
+  const runs = all.filter(r => r.state !== "sold"), sold = all.filter(r => r.state === "sold");
+  const me = m.my_roster_id, lead = op.crew.find(c => c.discord_id === op.organizer_id);
+  const who = op.crew.map(c => `<option value="${c.roster_id}"${c.roster_id === (me ?? (lead && lead.roster_id)) ? " selected" : ""}>${esc(c.name)}</option>`).join("");
+  const word = { sold: "sold", part_sold: "part sold", unsold: "unsold" };
+  const open = r => (r.loot || []).filter(x => !x.sold);
+  // With loot logged, a sale is picked line by line (§4.9.1); runs with no
+  // loot can still be ticked as a whole.
+  const hasLoot = sale && all.some(r => open(r).length);
+  const group = r => `<div class="rs-s-group"><label class="rs-s-run"><input type="checkbox" value="${r.id}"${!hasLoot && r.state !== "sold" ? " checked" : ""}> #${r.n} ` +
+      `<span class="muted">${r.shares} with a share · ${word[r.state] || r.state}</span>` +
+      `<input type="number" class="ti rs-s-part" data-run="${r.id}" min="1" step="1" placeholder="aUEC" aria-label="Amount for run ${r.n}" hidden></label>` +
+      (hasLoot ? open(r).map(x => `<label class="rs-s-loot"><input type="checkbox" value="${x.id}" data-run="${r.id}" data-unit="${esc(x.unit)}" data-qty="${x.qty}"> <span>${esc(sessionLootLabel(x))}` +
+        (x.holder_name ? ` <span class="muted">· ${esc(x.holder_name)}'s ship</span>` : "") + `</span></label>`).join("") : "") + `</div>`;
+  box.innerHTML = `<div class="ev-form-card rs-sale"><div class="ev-section-h">${sale ? "Record a sale" : "Record an expense"}</div>` +
+    `<div class="op-quick-row"><input id="rs-s-amt" class="ti" type="number" min="1" max="100000000000" step="1" placeholder="aUEC" aria-label="Amount">` +
+    `<label class="rs-s-lab">${sale ? "held by" : "paid by"} <select id="rs-s-who" class="ti" aria-label="${sale ? "Who holds the money" : "Who paid"}">${who}</select></label>` +
+    (sale ? "" : `<select id="rs-s-cat" class="ti" aria-label="Expense kind">${m.categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select>`) + `</div>` +
+    `<fieldset class="rs-s-runs"><legend>${hasLoot ? "What sold" : sale ? "Cargo from runs" : "For runs"}</legend>` +
+    (runs.length ? runs.map(group).join("") : `<p class="muted rs-note">Every finished run is sold.</p>`) +
+    (sold.length ? `<details class="rs-s-sold"><summary>Sold runs (${sold.length})</summary>${sold.map(group).join("")}</details>` : "") + `</fieldset>` +
+    `<div class="rs-s-split" id="rs-s-splitrow" hidden><label class="rs-s-lab">Split <select id="rs-s-split" class="ti" aria-label="How to split it across runs">` +
+      (hasLoot ? `<option value="carried">by what each run carried</option>` : "") +
+      `<option value="length">by run length</option>` +
+      `<option value="even">evenly across the runs</option><option value="typed">type each run's part</option></select></label>` +
+      `<span class="muted" id="rs-s-preview" aria-live="polite"></span></div>` +
+    (sale ? `<label class="op-rules-chk"><input type="checkbox" id="rs-s-closes" checked> <span id="rs-s-closes-l"></span></label>` : "") +
+    `<input id="rs-s-note" class="ti" maxlength="200" placeholder="Note, e.g. sold at Ruin Station" aria-label="Note">` +
+    `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-s-save">Save</button>` +
+    `<button type="button" class="ev-btn" id="rs-s-cancel">Cancel</button>` +
+    `<span class="muted" id="rs-s-hint"></span></div>` +
+    `<p class="rs-s-err" id="rs-s-err" role="alert"></p></div>`;
+  box.hidden = false;
+  const err = t => { $("rs-s-err").textContent = t; };
+  const parts = () => [...box.querySelectorAll(".rs-s-part")];
+  const runBox = rid => box.querySelector(`.rs-s-run input[type=checkbox][value="${rid}"]`);
+  const lootTicked = () => [...box.querySelectorAll(".rs-s-loot input:checked")];
+  const picked = () => [...box.querySelectorAll(".rs-s-run input[type=checkbox]:checked")];
+  const nOf = rid => op.runs.find(r => r.id === Number(rid)).n;
+  // What each ticked run carried, or null when the units differ.
+  const carried = () => {
+    const t = lootTicked();
+    if (!t.length || new Set(t.map(i => i.dataset.unit)).size !== 1) return null;
+    const w = {};
+    t.forEach(i => { w[i.dataset.run] = (w[i.dataset.run] || 0) + Number(i.dataset.qty); });
+    return w;
+  };
+  const sync = () => {
+    const ticks = picked(), amount = parseInt($("rs-s-amt").value, 10);
+    // Split only means something across two or more runs.
+    $("rs-s-splitrow").hidden = ticks.length < 2;
+    const mode = ticks.length < 2 ? "even" : $("rs-s-split").value, w = carried();
+    if (sale) $("rs-s-closes-l").textContent = lootTicked().length
+      ? "This sells everything ticked" : "This sells everything from these runs";
+    // Each run's part in aUEC, live: the money, not the cargo. Mixed-unit
+    // loot falls back to run length, like the server.
+    const len = rid => { const r = op.runs.find(x => x.id === Number(rid)); return Math.max(1, Math.round((r.ended_at || op.now) - r.started_at)); };
+    const weights = mode === "carried" && w ? w
+      : mode === "length" || mode === "carried" ? Object.fromEntries(ticks.map(c => [c.value, len(c.value)]))
+      : mode === "even" ? Object.fromEntries(ticks.map(c => [c.value, 1])) : null;
+    const tot = weights ? Object.values(weights).reduce((a, b) => a + b, 0) : 0;
+    $("rs-s-preview").textContent = ticks.length < 2 ? ""
+      : mode === "typed" ? "Type each run's part; they must add up to the total."
+      : (mode === "carried" && !w ? "Those lines don't share a unit, so by run length: " : "") +
+        (amount > 0 && tot ? ticks.map(c => `#${nOf(c.value)} ≈ ${fmtAuec(Math.round(amount * (weights[c.value] || 0) / tot))}`).join(" · ")
+          : "Enter the amount to see each run's part.");
+    $("rs-s-hint").textContent = sale ? (ticks.length ? "Then equally among each run's crew." : "")
+      : "Comes off before the split once its runs sell; whoever paid it gets it back.";
+    parts().forEach(i => { i.hidden = mode !== "typed" || !runBox(i.dataset.run).checked; });
+    if (ticks.length) err("");
+  };
+  box.querySelectorAll(".rs-s-loot input").forEach(c => c.onchange = () => {
+    // Ticking a line ticks its run; unticking a run's last line unticks it.
+    const any = box.querySelector(`.rs-s-loot input[data-run="${c.dataset.run}"]:checked`);
+    runBox(c.dataset.run).checked = !!any;
+    sync();
+  });
+  box.querySelectorAll(".rs-s-run input[type=checkbox]").forEach(c => c.onchange = () => {
+    if (!c.checked) box.querySelectorAll(`.rs-s-loot input[data-run="${c.value}"]`).forEach(i => { i.checked = false; });
+    sync();
+  });
+  $("rs-s-split").onchange = sync;
+  $("rs-s-amt").oninput = sync;
+  sync();
+  $("rs-s-cancel").onclick = () => { box.hidden = true; box.innerHTML = ""; };
+  $("rs-s-amt").focus();
+  $("rs-s-save").onclick = async () => {
+    const amount = parseInt($("rs-s-amt").value, 10);
+    if (!(amount > 0)) { err("Enter the amount in aUEC."); $("rs-s-amt").focus(); return; }
+    const ids = picked().map(c => Number(c.value));
+    if (!ids.length) { err(hasLoot ? "Tick the loot that sold (or a run)." : "Tick the runs it covers."); return; }
+    const mode = ids.length < 2 ? "even" : $("rs-s-split").value;
+    const body = { kind, amount, roster_id: Number($("rs-s-who").value), runs: ids,
+      loot: lootTicked().map(i => Number(i.value)), split: mode === "typed" ? "even" : mode,
+      note: $("rs-s-note").value.trim() };
+    if (sale) body.closes = $("rs-s-closes").checked;
+    else body.category = $("rs-s-cat").value;
+    if (mode === "typed") {
+      body.parts = {};
+      for (const rid of ids) {
+        const v = parseInt(box.querySelector(`.rs-s-part[data-run="${rid}"]`).value, 10);
+        if (!(v > 0)) { err("Give each ticked run its amount."); return; }
+        body.parts[rid] = v;
+      }
+      const sum = Object.values(body.parts).reduce((a, b) => a + b, 0);
+      if (sum !== amount) { err(`The runs add up to ${fmtAuec(sum)}, not ${fmtAuec(amount)}.`); return; }
+    }
+    $("rs-s-save").disabled = true;
+    try { drawSession(await sessionPost(op, "/sales", body)); }
+    catch (e) { $("rs-s-save").disabled = false; err(e.message); }
+  };
+}
+
+async function sessionPost(op, path, body, method = "POST") {
+  const r = await fetch(`/api/ops/${op.id}/session${path}`, { method,
+    headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.detail || "Couldn't save that.");
+  return d;
+}
+
+function sessionFail(err) { const m = $("rs-msg"); if (m) m.textContent = err.message || String(err); }
+
+// Type what one person gets (whole session). Everyone else shares the rest.
+function sessionPayEdit(op, rid) {
+  const x = op.money.people.find(p => p.roster_id === rid);
+  const td = document.querySelector(`[data-rs-payrow="${rid}"]`);
+  if (!td) return;
+  td.innerHTML = `<span class="rs-payedit"><input type="number" class="ti rs-pay-in" min="0" step="1" inputmode="numeric" ` +
+    `value="${x ? x.share : 0}" aria-label="aUEC for ${esc(x ? x.name : "")}">` +
+    `<button type="button" class="ev-btn sm primary" data-pe="save">Save</button>` +
+    (x && x.fixed ? `<button type="button" class="ev-btn sm" data-pe="reset" title="Back to the normal split">Back to split</button>` : "") +
+    `<button type="button" class="ev-btn sm" data-pe="cancel">Cancel</button></span>` +
+    `<span class="rs-pay-err" role="alert"></span>`;
+  const inp = td.querySelector("input"), err = td.querySelector(".rs-pay-err");
+  inp.focus(); inp.select();
+  const send = async amount => {
+    try { drawSession(await sessionPost(op, `/pay/${rid}`, { amount }, "PUT")); }
+    catch (e) { err.textContent = e.message; }
+  };
+  const save = () => {
+    const v = inp.value.trim();
+    if (!/^\d+$/.test(v)) { err.textContent = "Type a whole number of aUEC."; return; }
+    send(Number(v));
+  };
+  td.querySelector('[data-pe="save"]').onclick = save;
+  const rb = td.querySelector('[data-pe="reset"]'); if (rb) rb.onclick = () => send(null);
+  td.querySelector('[data-pe="cancel"]').onclick = () => drawSession(op);
+  inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") drawSession(op); };
+}
+
+function bindSession(op) {
+  const root = $("ops-root");
+  root.querySelectorAll("[data-rs-tap]").forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const d = await sessionPost(op, "/tap", { action: b.dataset.rsAct, roster_id: +b.dataset.rsTap });
+      drawSession(d.view); sessionToast(d.view, d.undo);
+    } catch (err) { b.disabled = false; sessionFail(err); }
+  });
+  bindOpMemberSearch({ id: op.id, roster: [] }, "rs-add", "rs-add-hits", async did => {
+    try {
+      const d = await sessionPost(op, "/tap", { action: "on", discord_id: did });
+      drawSession(d.view); sessionToast(d.view, d.undo);
+    } catch (err) { sessionFail(err); }
+  }, async name => {
+    try {
+      const d = await sessionPost(op, "/tap", { action: "on", guest_name: name });
+      drawSession(d.view); sessionToast(d.view, d.undo);
+    } catch (err) { sessionFail(err); }
+  });
+  if ($("rs-done")) $("rs-done").onclick = async () => {
+    const cur = op.runs.find(r => r.current), n = op.crew.filter(c => c.on).length;
+    if (!(await confirmDialog(`Run ${cur.n} ends now. Run ${cur.n + 1} starts with the ${n} ${n === 1 ? "person" : "people"} on.`,
+        { title: `Run ${cur.n} done?`, confirmLabel: "Run done" }))) return;
+    try { drawSession(await sessionPost(op, "/run-done")); } catch (err) { sessionFail(err); }
+  };
+  root.querySelectorAll("[data-rs-pay]").forEach(b => b.onclick = () => sessionPayEdit(op, Number(b.dataset.rsPay)));
+  const other = $("rs-pay-other");
+  if (other) other.onchange = async () => {
+    const rid = Number(other.value), o = op.money.others.find(p => p.roster_id === rid);
+    if (!o) return;
+    const v = await promptDialog(`How much does ${o.name} get for this session? Everyone else shares the rest.`,
+      { title: `Pay ${o.name}`, confirmLabel: "Save", placeholder: "aUEC" });
+    other.value = "";
+    if (v == null) return;
+    const n = Number(String(v).replace(/[^\d]/g, ""));
+    if (!String(v).trim() || !Number.isFinite(n)) return;
+    try { drawSession(await sessionPost(op, `/pay/${rid}`, { amount: n }, "PUT")); } catch (e) { sessionFail(e); }
+  };
+  root.querySelectorAll("[data-rs-rundel]").forEach(b => b.onclick = async () => {
+    const r = op.runs.find(x => x.id === Number(b.dataset.rsRundel));
+    if (!r) return;
+    const into = r.n === 1 ? "run #2 (which becomes #1)" : `run #${r.n - 1}`;
+    const reason = await promptDialog(
+      `Run #${r.n}'s time goes to ${into}, as if that Run done was never tapped. Shares are worked out again and later runs renumber. It's logged.`,
+      { title: `Delete run #${r.n}?`, confirmLabel: "Delete run", placeholder: "Reason (optional)" });
+    if (reason == null) return;
+    try { drawSession(await sessionPost(op, `/runs/${r.id}?reason=${encodeURIComponent(reason)}`, null, "DELETE")); }
+    catch (err) { sessionFail(err); }
+  });
+  root.querySelectorAll("[data-rs-notake]").forEach(b => b.onclick = async () => {
+    try { drawSession(await sessionPost(op, `/runs/${b.dataset.rsNotake}/no-take`, { undo: !!b.dataset.undo })); }
+    catch (err) { sessionFail(err); }
+  });
+  const cur = op.runs.find(r => r.current);
+  if ($("rs-loot") && cur) $("rs-loot").onclick = () => sessionLootForm(op, cur.id);
+  root.querySelectorAll("[data-rs-lootadd]").forEach(b => b.onclick = () => sessionLootForm(op, Number(b.dataset.rsLootadd)));
+  const lootById = id => { for (const r of op.runs) { const x = (r.loot || []).find(l => l.id === id); if (x) return [x, r]; } return []; };
+  root.querySelectorAll("[data-rs-lootagain]").forEach(b => b.onclick = () => {
+    const [x, r] = lootById(Number(b.dataset.rsLootagain));
+    if (x) sessionLootForm(op, r.id, null, x);
+  });
+  root.querySelectorAll("[data-rs-lootedit]").forEach(b => b.onclick = () => {
+    const [x, r] = lootById(Number(b.dataset.rsLootedit));
+    if (x) sessionLootForm(op, r.id, x);
+  });
+  root.querySelectorAll("[data-rs-lootdel]").forEach(b => b.onclick = async () => {
+    const [x] = lootById(Number(b.dataset.rsLootdel));
+    if (!x || !(await confirmDialog(`${sessionLootLabel(x)} comes off the loot log. It's logged.`,
+        { title: "Delete this loot line?", confirmLabel: "Delete", danger: true }))) return;
+    try { drawSession(await sessionPost(op, `/loot/${x.id}`, null, "DELETE")); } catch (err) { sessionFail(err); }
+  });
+  if ($("rs-sale")) $("rs-sale").onclick = () => sessionSaleForm(op, "income");
+  if ($("rs-expense")) $("rs-expense").onclick = () => sessionSaleForm(op, "expense");
+  root.querySelectorAll("[data-rs-void]").forEach(b => b.onclick = async () => {
+    const reason = await promptDialog("It stays on the record, struck through, and its runs go back to unsold. Re-enter it if it was a typo. A reason is optional.",
+      { title: "Void this entry?", confirmLabel: "Void", placeholder: "Reason" });
+    if (reason == null) return;
+    try { drawSession(await sessionPost(op, `/sales/${b.dataset.rsVoid}/void`, { reason: reason.trim() || null })); }
+    catch (err) { sessionFail(err); }
+  });
+  bindOpTransfers(root, `/api/ops/${op.id}/session/transfers/mark`);
+  bindSessionTimeline(op);
+  if ($("rs-end")) $("rs-end").onclick = async () => {
+    const still = op.crew.filter(c => c.on).map(c => c.name);
+    const msg = still.length
+      ? `${still.length} ${still.length === 1 ? "person is" : "people are"} still on (${still.join(", ")}). They'll be checked out now, and the current run ends.`
+      : "The current run ends now.";
+    if (!(await confirmDialog(msg + " Its runs stay here to be sold.", { title: "End the session?", confirmLabel: "End session" }))) return;
+    try { drawSession(await sessionPost(op, "/end")); } catch (err) { sessionFail(err); }
+  };
+  root.querySelectorAll("[data-proof]").forEach(b => b.onclick = () => {
+    const pick = document.createElement("input");
+    pick.type = "file"; pick.accept = "image/png,image/jpeg,image/webp,image/gif";
+    pick.onchange = async () => {
+      const f = pick.files[0]; if (!f) return;
+      if (f.size > 15 * 1024 * 1024) { sessionFail(new Error("That image is over 15 MB.")); return; }
+      b.disabled = true; b.textContent = "Uploading…";
+      const fd = new FormData(); fd.append("file", f);
+      try {
+        const r = await fetch(`/api/ops/${op.id}/session/transfers/${b.dataset.proof}/proof`, { method: "POST", body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || "Couldn't upload that.");
+        drawSession(d);
+      } catch (err) { b.disabled = false; b.textContent = "Attach screenshot"; sessionFail(err); }
+    };
+    pick.click();
+  });
+  if ($("rs-close")) $("rs-close").onclick = async () => {
+    const open = (op.money.transfers || []).filter(t => !t.received_at).length;
+    if (!(await confirmDialog((open ? `${open} payment${open === 1 ? " is" : "s are"} still open; they can still be marked after closing. ` : "") +
+        "No more sales or timeline changes unless you reopen it." + (op.receipts ? " The receipt posts to Discord." : ""),
+        { title: "Close the session?", confirmLabel: "Close session" }))) return;
+    try { drawSession(await sessionPost(op, "/close")); } catch (err) { sessionFail(err); }
+  };
+  if ($("rs-reopen")) $("rs-reopen").onclick = async () => {
+    const reason = await promptDialog("It's logged and posted. Close it again when you're done; the receipt posts as an update.",
+      { title: "Reopen the session?", confirmLabel: "Reopen", placeholder: "Why? (required)" });
+    if (reason == null) return;
+    if (!reason.trim()) { sessionFail(new Error("Give a reason to reopen it.")); return; }
+    try { drawSession(await sessionPost(op, "/reopen", { reason: reason.trim() })); } catch (err) { sessionFail(err); }
+  };
+  if ($("rs-discard")) $("rs-discard").onclick = async () => {
+    // A plain confirm that says what goes (user's call 2026-12-05: typing the
+    // name back was a memory test, not a confirmation).
+    const k = sessionOnRecord(op);
+    const bits = [k.runs > 1 && `${k.runs} runs`, k.loot && `${k.loot} loot line${k.loot === 1 ? "" : "s"}`,
+      k.sales && `${k.sales} sale${k.sales === 1 ? "" : "s"} and expenses`, k.sent && `${k.sent} marked payment${k.sent === 1 ? "" : "s"}`].filter(Boolean);
+    const msg = bits.length ? `"${op.name}" goes for good, with ${bits.join(", ")}. This can't be undone.`
+      : `"${op.name}" goes for good. Nothing from it is kept.`;
+    if (!(await confirmDialog(msg, { title: "Delete this session?", confirmLabel: "Delete session", danger: true }))) return;
+    try { await sessionPost(op, "", null, "DELETE"); location.hash = "#/ops"; }
+    catch (err) { $("rs-del-msg").textContent = err.message || String(err); }
+  };
+}
+
+// TIMELINE (#51 slice 3, §4.2): one bar per person, their stretches on it and
+// the run boundaries as lines. Tapping a stretch opens a small editor (start /
+// end / delete); "+" on a row adds one someone forgot to tap. Every edit is
+// logged old → new, and shares re-derive (only unmarked payments re-plan).
+const TL_MIN_SPAN_S = 3600;
+function sessionTimelineHtml(op) {
+  if (!op.stints || !op.stints.length) return "";
+  // The axis is at least an hour wide (§4.9.3): spanning only the session's
+  // age spread people added a minute apart across a third of the width.
+  const t0 = op.started_at, t1 = op.ended_at || op.now;
+  const span = Math.max(TL_MIN_SPAN_S, t1 - t0), tEnd = t0 + span;
+  const pct = t => `${(Math.min(Math.max(t, t0), tEnd) - t0) / span * 100}%`;
+  const edit = op.can_manage && op.phase !== "closed";
+  const lines = op.runs.slice(1).map(r => `<span class="rs-tl-line" style="left:${pct(r.started_at)}"></span>`).join("");
+  const first = {};
+  op.stints.forEach(x => { first[x.roster_id] = Math.min(first[x.roster_id] ?? Infinity, x.in_at); });
+  const people = op.crew.filter(c => first[c.roster_id] != null).sort((a, b) => first[a.roster_id] - first[b.roster_id]);
+  // 15-minute ticks under two hours, then hourly ones (at most ~8).
+  const step = span <= 7200 ? 900 : Math.max(1, Math.ceil(span / 3600 / 8)) * 3600;
+  const ticks = [];
+  for (let h = Math.ceil(t0 / step) * step; h <= tEnd; h += step) ticks.push(h);
+  const nowLine = !op.ended_at && t1 < tEnd ? `<span class="rs-tl-now" style="left:${pct(t1)}" title="now"></span>` : "";
+  const runs = op.runs.map(r => {
+    const w = ((r.ended_at || t1) - r.started_at) / span * 100;
+    return `<span class="rs-tl-run" style="left:${pct(r.started_at)};width:${w}%" title="Run ${r.n}">#${r.n}</span>`;
+  }).join("");
+  const row = c => {
+    const bars = op.stints.filter(x => x.roster_id === c.roster_id).map(x => {
+      const end = x.out_at ?? t1, w = Math.max(0.6, (end - x.in_at) / span * 100);
+      const label = `${c.name}${c.guest ? " (guest)" : ""}: ${sessHM(x.in_at)}–${x.out_at ? sessHM(x.out_at) : "still on"}`;
+      return edit
+        ? `<button type="button" class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" data-rs-st="${x.id}" aria-label="${esc(label)}, edit" title="${esc(label)}"></button>`
+        : `<span class="rs-tl-bar${x.out_at ? "" : " open"}" style="left:${pct(x.in_at)};width:${w}%" title="${esc(label)}"></span>`;
+    }).join("");
+    return `<div class="rs-tl-row${c.guest ? " guest" : ""}"><span class="rs-tl-name"${c.guest ? ` title="${esc(c.name)} (guest, not in the app)"` : ""}>${esc(c.name)}${c.guest ? `<span class="sr-only"> (guest)</span>` : ""}</span><span class="rs-tl-track">${lines}${nowLine}${bars}</span>` +
+      (edit ? `<button type="button" class="rs-tl-add" data-rs-stadd="${c.roster_id}" aria-label="Add a stretch for ${esc(c.name)}" title="Add a stretch">+</button>` : `<span></span>`) + `</div>`;
+  };
+  return `<details class="op-sub rs-tl"${op.phase === "live" ? "" : " open"}><summary class="ev-section-h">Timeline</summary>` +
+    `<div class="rs-tl-scroll"><div class="rs-tl-grid">` +
+    `<div class="rs-tl-row rs-tl-head"><span class="rs-tl-name"></span><span class="rs-tl-track">` +
+      ticks.map(h => `<span class="rs-tl-tick" style="left:${pct(h)}">${esc(sessHM(h))}</span>`).join("") + `</span><span></span></div>` +
+    `<div class="rs-tl-row rs-tl-runs"><span class="rs-tl-name muted">runs</span><span class="rs-tl-track">${runs}${nowLine}</span><span></span></div>` +
+    people.map(row).join("") + `</div></div>` +
+    (edit ? `<p class="muted rs-note">Tap a stretch to fix its times or delete it; + adds one someone forgot to tap.</p>` : "") +
+    `<div id="rs-tl-edit"></div></details>`;
+}
+
+// "HH:MM" from a time input → epoch seconds, on the session's day (or the next
+// one when the session ran past midnight and the time is before its start).
+function sessionAt(op, hhmm) {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(":").map(Number), d = new Date(op.started_at * 1000);
+  d.setHours(h, m, 0, 0);
+  let at = d.getTime() / 1000;
+  if (at < op.started_at - 60) at += 86400;
+  return at;
+}
+function sessionHHMM(t) {
+  const d = new Date(t * 1000);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function bindSessionTimeline(op) {
+  const box = $("rs-tl-edit");
+  if (!box) return;
+  const marked = (op.money && op.money.transfers || []).some(t => t.stored);
+  const open = (st, rid) => {
+    const c = op.crew.find(x => x.roster_id === (st ? st.roster_id : rid));
+    const live = op.phase === "live";
+    const minAt = op.started_at;
+    // Keep the in-progress stretch open unless they type an end.
+    box.innerHTML = `<div class="ev-form-card rs-sale rs-tl-form"><div class="ev-section-h">${st ? "Fix" : "Add"} a stretch · ${esc(c ? c.name : "?")}</div>` +
+      `<div class="op-quick-row"><label class="rs-s-lab">On at <input type="time" class="ti" id="rs-st-in" value="${st ? sessionHHMM(st.in_at) : ""}"></label>` +
+      `<label class="rs-s-lab">Off at <input type="time" class="ti" id="rs-st-out" value="${st && st.out_at ? sessionHHMM(st.out_at) : ""}"></label>` +
+      (live ? `<span class="muted">Leave Off empty if they're still on.</span>` : "") + `</div>` +
+      `<input class="ti" id="rs-st-why" maxlength="200" placeholder="Reason (optional)">` +
+      (marked ? `<p class="muted">Payments already marked stay as they are; the rest re-plan from the new times.</p>` : "") +
+      `<div class="rs-acts"><button type="button" class="ev-btn primary" id="rs-st-save">Save</button>` +
+      (st ? `<button type="button" class="ev-btn danger" id="rs-st-del">Delete stretch</button>` : "") +
+      `<button type="button" class="ev-btn" id="rs-st-x">Cancel</button><span class="muted" id="rs-st-msg" role="status"></span></div></div>`;
+    $("rs-st-in").focus();
+    $("rs-st-x").onclick = () => { box.innerHTML = ""; };
+    $("rs-st-save").onclick = async () => {
+      const in_at = sessionAt(op, $("rs-st-in").value);
+      let out_at = sessionAt(op, $("rs-st-out").value);
+      if (in_at == null) { $("rs-st-msg").textContent = "Give a start time."; return; }
+      if (out_at != null && out_at <= in_at) out_at += 86400;   // past midnight
+      // Typed to the minute: keep the stored seconds when the minute is unchanged.
+      const keep = (orig, v) => orig != null && v != null && sessionHHMM(orig) === sessionHHMM(v) ? orig : v;
+      const body = { in_at: st ? keep(st.in_at, in_at) : in_at,
+                     out_at: st ? keep(st.out_at, out_at) : out_at,
+                     reason: $("rs-st-why").value.trim() || null };
+      if (body.in_at < minAt) body.in_at = Math.max(body.in_at, minAt);
+      // Said in local time here; the server's check is the same rule.
+      const hit = op.stints.find(x => x.roster_id === c.roster_id && (!st || x.id !== st.id) &&
+        body.in_at < (x.out_at ?? Infinity) && (body.out_at ?? Infinity) > x.in_at);
+      if (hit) { $("rs-st-msg").textContent = `That runs into their stretch ${sessHM(hit.in_at)}–${hit.out_at ? sessHM(hit.out_at) : "now"}.`; return; }
+      try {
+        const v = st ? await sessionPost(op, `/stints/${st.id}`, body, "PUT")
+                     : await sessionPost(op, "/stints", { ...body, roster_id: rid });
+        drawSession(v);
+      } catch (err) { $("rs-st-msg").textContent = err.message; }
+    };
+    if ($("rs-st-del")) $("rs-st-del").onclick = async () => {
+      if (!(await confirmDialog(`${c ? c.name : "Their"}'s stretch ${sessHM(st.in_at)}–${st.out_at ? sessHM(st.out_at) : "now"} is removed and logged.`,
+          { title: "Delete this stretch?", confirmLabel: "Delete", danger: true }))) return;
+      const why = $("rs-st-why").value.trim();
+      try { drawSession(await sessionPost(op, `/stints/${st.id}${why ? `?reason=${encodeURIComponent(why)}` : ""}`, null, "DELETE")); }
+      catch (err) { $("rs-st-msg").textContent = err.message; }
+    };
+  };
+  $("ops-root").querySelectorAll("[data-rs-st]").forEach(b => b.onclick = () =>
+    open(op.stints.find(x => x.id === +b.dataset.rsSt)));
+  $("ops-root").querySelectorAll("[data-rs-stadd]").forEach(b => b.onclick = () => open(null, +b.dataset.rsStadd));
+}
+
+// The 8 s toast after a tap: Undo reverses exactly that tap; Earlier… moves its
+// time back for a tap made late ("he left a while ago, I forgot").
+function sessionToast(op, u) {
+  let t = $("rs-toast");
+  if (!t) { t = document.createElement("div"); t.id = "rs-toast";
+    t.className = "lfg-undo-toast rs-toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  const verb = u.action === "on" ? (u.op === "reopen" ? "is back on (same stretch)" : "came on") : "left";
+  const hide = () => t.classList.remove("show");
+  const arm = ms => { clearTimeout(sessionToast._t); sessionToast._t = setTimeout(hide, ms); };
+  const main = () => {
+    t.innerHTML = `<span>${esc(u.name)} ${verb} at ${esc(sessHM(u.at))}</span>` +
+      `<button type="button" class="rs-tbtn" id="rs-undo">Undo</button>` +
+      (u.op !== "reopen" ? `<button type="button" class="rs-tbtn" id="rs-earlier">Earlier…</button>` : "");
+    $("rs-undo").onclick = async () => {
+      try { drawSession(await sessionPost(op, "/undo", u)); hide(); }
+      catch (err) { t.innerHTML = `<span>${esc(err.message)}</span>`; arm(5000); }
+    };
+    if ($("rs-earlier")) $("rs-earlier").onclick = picks;
+  };
+  const retime = async at => {
+    try {
+      const v = await sessionPost(op, "/retime", { stint_id: u.stint_id, edge: u.action === "on" ? "in" : "out", at });
+      drawSession(v); u.at = at; main(); arm(8000);
+    } catch (err) { t.innerHTML = `<span>${esc(err.message)}</span><button type="button" class="rs-tbtn" id="rs-back">Back</button>`;
+      $("rs-back").onclick = picks; }
+  };
+  const picks = () => {
+    clearTimeout(sessionToast._t);            // stays open while they choose
+    t.innerHTML = `<span>${esc(u.name)} ${u.action === "on" ? "came on" : "left"}</span>` +
+      [5, 15, 30, 60].map(m => `<button type="button" class="rs-tbtn" data-ago="${m}">${m} min ago</button>`).join("") +
+      `<input type="time" class="ti rs-time" id="rs-time" aria-label="Exact time"><button type="button" class="rs-tbtn" id="rs-time-go">Set</button>` +
+      `<button type="button" class="rs-tbtn" id="rs-x" aria-label="Close">✕</button>`;
+    t.querySelectorAll("[data-ago]").forEach(b => b.onclick = () => retime(sessNow() - b.dataset.ago * 60));
+    $("rs-time-go").onclick = () => {
+      const v = $("rs-time").value; if (!v) return;
+      const [h, m] = v.split(":").map(Number), d = new Date(sessNow() * 1000);
+      d.setHours(h, m, 0, 0);
+      let at = d.getTime() / 1000;
+      if (at > sessNow() + 60) at -= 86400;      // a time later than now means yesterday
+      retime(at);
+    };
+    $("rs-x").onclick = hide;
+  };
+  main();
+  t.classList.add("show");
+  arm(8000);
 }
 
 // ---------- resource manager (#/goals + #/inventory + #/blueprints) ----------
@@ -22168,7 +23627,7 @@ function toggleHaloStartHere() {
   }
   haloStartArmed = true;
   const inp = $("halo-start-poi");
-  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked");
+  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false);
   updateHaloStartUI();
 }
 function resolveHaloStartArm() {     // a live fix arrived → arm becomes active
@@ -22182,7 +23641,7 @@ function cancelHaloStartHere() {     // picking/typing a start POI wins
 }
 function haloUseLiveStart() {        // Refine: a fix already exists → active now
   const inp = $("halo-start-poi");
-  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked");
+  inp.value = ""; inp.dataset.poiId = ""; inp.parentElement.classList.remove("picked"); markPoiUnresolved(inp, false);
   haloStartArmed = false; haloStartHere = true; updateHaloStartUI();
 }
 
@@ -26050,13 +27509,26 @@ function haloPlanFailed(text, retry) {
   if (msg) msg.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
 }
 
+// The typed start, resolved onto `body` — or refused, never silently dropped:
+// an unpicked start used to plan from wherever the solver liked.
+async function haloStartInto(body) {
+  const bad = await settlePoiPickers($("halo-start-poi").parentElement);
+  if (bad.length) {
+    bad[0].focus();
+    haloPlanSay(`⚠ Start "${bad[0].value.trim()}" isn't a known location. Pick it from the list.`, "error");
+    return false;
+  }
+  const sid = $("halo-start-poi").dataset.poiId;
+  if (sid) body.start_poi_id = Number(sid);
+  return true;
+}
+
 async function planHaloZone(z) {
   // Pin by slug + the zone's own system (slugs are only unique per system,
   // so a bare slug can be ambiguous across systems).
   const body = { pocket_key: z.key, allow_staging: $("halo-staging").checked };
   if (z.system) body.system = z.system;
-  const sid = $("halo-start-poi").dataset.poiId;
-  if (sid) body.start_poi_id = Number(sid);
+  if (!(await haloStartInto(body))) return;
   const ship = $("halo-ship").value.trim();
   if (ship) { body.ship = ship; if (!$("halo-drive-wrap").hidden && $("halo-qd").value) body.qd = $("halo-qd").value; }
   if (avoidPoiIds().length) body.avoid_poi_ids = avoidPoiIds();
@@ -26077,8 +27549,7 @@ async function planHaloZone(z) {
 async function planHaloGap() {
   const body = { gap: true, system: "Nyx",
                  allow_staging: $("halo-staging").checked };
-  const sid = $("halo-start-poi").dataset.poiId;
-  if (sid) body.start_poi_id = Number(sid);
+  if (!(await haloStartInto(body))) return;
   const ship = $("halo-ship").value.trim();
   if (ship) { body.ship = ship; if (!$("halo-drive-wrap").hidden && $("halo-qd").value) body.qd = $("halo-qd").value; }
   if (avoidPoiIds().length) body.avoid_poi_ids = avoidPoiIds();
@@ -26294,7 +27765,7 @@ function wireHaloFinder() {
   attachHaloFieldPicker();
   renderHaloCredit();
   attachPoiPicker($("halo-target-poi").parentElement, () => refreshHaloAfter());
-  attachPoiPicker($("halo-start-poi").parentElement, cancelHaloStartHere);
+  attachPoiPicker($("halo-start-poi").parentElement, cancelHaloStartHere, { strict: true });
   $("halo-here").onclick = toggleHaloStartHere;
   updateHaloStartUI();
   attachHaloShipPicker();
@@ -26334,8 +27805,12 @@ function wireHaloFinder() {
 // Validation and network failures used to render in the same 12px dim grey as
 // the hint beside them, so "pick a field first" read as advice rather than a
 // refusal. role=alert + a warn colour make the refusal legible.
-function haloPlanSay(text, kind, retry) {
-  const msg = $("halo-plan-msg");
+// Each planner says it into ITS OWN line: the cargo planner once called
+// haloPlanSay, so its server errors landed on Prospector's hidden view.
+function haloPlanSay(text, kind, retry) { planSay("halo-plan-msg", text, kind, retry); }
+function routePlanSay(text, kind, retry) { planSay("route-plan-msg", text, kind, retry); }
+function planSay(id, text, kind, retry) {
+  const msg = $(id);
   if (!msg) return;
   msg.textContent = text;
   msg.className = kind === "error" ? "halo-plan-err" : "muted";
@@ -26385,8 +27860,7 @@ async function planHalo() {
     if (!uuid) { haloPlanSay("pick a field first", "error"); return; }
     body.field_uuid = uuid;
   }
-  const sid = $("halo-start-poi").dataset.poiId;
-  if (sid) body.start_poi_id = Number(sid);
+  if (!(await haloStartInto(body))) return;
   const ship = $("halo-ship").value.trim();
   if (ship) {
     body.ship = ship;
@@ -28744,7 +30218,7 @@ async function loadMyOps() {
     return;
   }
   const s = d.stats || {}, ops = d.ops || [];
-  const waiting = opsWaitingHtml(await opsWaitingOnMe());
+  const waiting = opsWaitingHtml(await opsWaitingOnMe(), false);   // links here; the buttons live on the Ops page
   if (!ops.length) {
     el.innerHTML = waiting + `<div class="muted" style="font-size:12px;">No closed ops yet. Once an op you're on is closed, it's listed here.</div>`;
     return;
@@ -32842,6 +34316,7 @@ async function loadSettings() {
       $("cal-feed-enabled").checked = !!s.calendar_feed_enabled;
       renderCalFeedCount(s.calendar_feed_count || 0);
     }
+    if (s.ops_confirm_nudge != null) $("ops-confirm-nudge").checked = !!s.ops_confirm_nudge;
     if (s.op_default_rules && !$("op-default-rules-box").contains(document.activeElement)) {
       opDefaultRules = s.op_default_rules;
       $("op-default-rules-box").innerHTML = rulesEditorHtml("op-def", s.op_default_rules);
@@ -34474,6 +35949,17 @@ $("events-admin-only").onchange = async () => {
     st.textContent = on ? "Only admins can create events." : "Any member can create events.";
   } catch { st.textContent = "Couldn't save."; $("events-admin-only").checked = !on; }
 };
+$("ops-confirm-nudge").onchange = async () => {
+  const box = $("ops-confirm-nudge"), st = $("ops-confirm-nudge-status"), on = box.checked;
+  st.textContent = "Saving…";
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ops_confirm_nudge: on }) });
+    if (!r.ok) throw 0;
+    st.textContent = on ? "On: one reminder per unconfirmed payment, a day after it's sent." : "Off.";
+  } catch { st.textContent = "Couldn't save."; box.checked = !on; }
+};
+
 $("cal-feed-enabled").onchange = async () => {
   const st = $("cal-feed-status"), box = $("cal-feed-enabled"), on = box.checked;
   // Off deletes every member's link, so it gets a confirm; on is a deliberate

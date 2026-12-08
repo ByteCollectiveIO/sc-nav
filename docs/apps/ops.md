@@ -27,8 +27,10 @@ that can't be edited.
 
 An op is either **event-linked** — started with **Run mission** on an event,
 so the signups, contracts and payout rules are already there — or a
-**quick op** for a spur-of-the-moment run with no event behind it. There's
-also a standalone **Loot roll** for a rare drop when no op is running.
+**quick op** for a spur-of-the-moment run with no event behind it. For the
+same mission repeated all day with a crew that comes and goes, start
+**Repeat runs** instead (see below). There's also a standalone **Loot roll**
+for a rare drop when no op is running.
 
 ## How to use it
 
@@ -39,12 +41,121 @@ also a standalone **Loot roll** for a rare drop when no op is running.
    waitlisted, maybe) and the organizer on its roster, tagged with how they
    signed up, plus the event's contracts and payout rules.
 2. **Quick op**: open **Ops** from the launcher (`#/ops`). Under
-   **Quick op**, type a name (e.g. `Tuesday salvage`), optionally pick a
-   template (its name, contracts and payout rules come with it), and click
-   `Start quick op`.
-3. The Ops home lists what's **Running now**, what's **Settling up**, any
-   payments **Waiting on you**, and **RECORDS** (`All` or `Mine`). Quick ops
+   **Start an op**, type a name (e.g. `Tuesday salvage`), leave
+   **One mission** picked, optionally pick a template (its name, contracts
+   and payout rules come with it), and click `Start`.
+3. The Ops home starts with **Start an op** (Enter starts it; it needs a
+   name). Under it, **Waiting on you** lists each payment you have to send
+   or confirm, with the amount, the person and the button right there
+   (**Confirmed sent** / **Mark sent** / **Confirm received**). Then
+   **Running now**, with **Yours** (you run it or you're on it, tagged)
+   above **Others in the org**, **Settling up**, and **RECORDS** (`All` or
+   `Mine`), one line per op, the newest 10 and **Show more**. Quick ops
    also appear on the Event Planner's board and calendar.
+
+### Repeat runs
+
+For one mission farmed several times a day while people drop in and out.
+Under **Start an op**, pick **Repeat runs**, name it (e.g. `Pyro cargo raid`)
+and click `Start`. You're on, and run 1 is going.
+
+- The page is four panels, top to bottom: **Run N** (the live run, cyan
+  edge), **Earlier runs**, **Money** and **Record** (Timeline, Log). While
+  a run is going, Money is one line (the sum: sold − expenses = to split)
+  with **Record a sale**, and the rest folds under **Show…**. After **End
+  session** Money moves to the top with **Payments** first.
+- Crew who aren't running it get a **You earned / Still to get** readout
+  under the title, the sum behind it ("230,000 your share + 30,000
+  expenses paid back = 260,000 to get"), and their own payment with
+  **Confirm received** right there.
+- **Run N** holds everything you do during a run: **Run done** at the top
+  right (on a phone it's pinned to the bottom of the screen with the run
+  clock), then who's **On the run** (each chip times this run), who's
+  **Off · seen today**, **Add someone**, and **Loot this run** with
+  **Log loot**. Tapped Run done by mistake? **Delete run N** under it
+  merges the run back. **End session** is at the foot of the panel.
+  Times read "33 s", "42 min" or "1 h 05".
+- **Tap a name** to check someone off (✕ on the chip) or back on (+).
+  **Add someone** finds an org
+  member and puts them on. Someone who isn't in the app goes on with
+  **Add *Name* as a guest**: their chip has a dashed outline and a
+  **guest** tag, and they're tagged everywhere their name shows. Each tap shows a toast for a few seconds:
+  **Undo** reverses it, **Earlier…** moves it back 5, 15, 30 or 60 minutes
+  (or to an exact time) when you tapped late. Back on within 2 minutes of
+  going off counts as one stretch, so a disconnect costs nothing.
+- **Log loot** as you pick it up: how much (SCU or pieces), what it is (type
+  and pick from the org's item list, the same one inventory and goals use;
+  a name that isn't on it still saves as typed) and
+  whose ship it's in, with an optional note. There's no price; that comes
+  with the sale. The form remembers the last item and ship, so logging more
+  of the same is one number, and **Same again** on the newest line repeats
+  it in one tap. Enter saves. Lines can be fixed (✎), moved to another run
+  or deleted (✕) until they're sold. Crew see the log but can't change it.
+- **Run done** ends the run and starts the next one with whoever is on.
+- **Earlier runs** is a card per run, newest first. The number is colored by
+  state and the tag says it (sold, part sold, unsold, no take); runs with
+  something left to sell open by themselves. Each shows who was on and its loot. An earlier
+  run has its own **Log loot on #N**. Everyone on a run gets one equal
+  share of it, however short their time, so a run logged after the fact
+  pays everyone you tapped on. Only a Run done edge doesn't count: someone
+  carried over and checked off within 30 s of the new run's start, or
+  tapped on in the last 30 s before Run done, isn't on that run at all.
+  Fix anyone's time on the **Timeline**. "Joined late" and "left early" are labels only.
+  A run that earned nothing (a wipe) gets **No take**. A run that shouldn't
+  be one (a mis-tapped Run done) can be deleted with **Delete run…**: its
+  time goes to the run before it (run #1's to #2), shares are worked out
+  again and the runs renumber. It's logged, and it's only offered while
+  the run has no sales or loot on it.
+- **Who gets what**: tap **✎** next to someone's amount to type what they
+  get for the whole session (0 takes them off). Everyone else shares the
+  rest, and the payments update. A typed amount is marked **set**; **Back
+  to split** undoes it. **Pay someone not listed…** pays a crew member the
+  timeline missed. If a voided sale means the typed amounts no longer fit,
+  everyone goes back to the normal split and the page says so.
+- **Record a sale** when cargo sells: the amount, who holds the money, and
+  what sold. With loot logged, tick the lines that sold (each ticks its
+  run); runs with no loot are ticked as a whole. **Split** is by what each
+  run carried when the ticked lines share a unit (36 SCU from #2 and 14 SCU
+  from #4 split 36:14), otherwise by run length (a 10-minute run gets a
+  quarter of what a 40-minute one does); evenly or typed per run are one
+  choice away. Split only appears once two runs are ticked, and shows each run's
+  aUEC as you type the amount. Fully sold runs are folded under
+  **Sold runs**. Leave **This sells everything ticked** on to mark those lines sold,
+  or untick it for a part sale. A run is sold once all its loot is. Voiding
+  the sale frees the lines again. **Record an expense** works the same
+  way: it comes off before the split once its runs sell, and whoever paid it
+  gets it back.
+- **Who gets what** shows each person's earnings across the session and what
+  they still send or get. **Payments** is one list for the whole session:
+  pay anyone in-game at any point, then tap **Confirmed sent**. That
+  settles the payment and records who tapped it and when (**✓ sent ·
+  Kestrel 2:14 PM**). Tapped it by mistake? **Undo** puts it back to send,
+  until the recipient confirms or a screenshot is added. Later sales only
+  add what's new. A mistake is voided (✕), never erased.
+- **Proof is optional:** **Add screenshot (optional)** attaches a
+  screenshot of the in-game transfer, which only the session's crew and
+  admins can open. The recipient doesn't have to do anything; if the money
+  didn't arrive they tap **Didn't arrive…** to say how much did, which
+  reopens the payment. Guests are paid the same way.
+- **Close session** once it has ended makes the record final and posts a
+  receipt to the Ops Discord channel: each person's earnings and how much
+  is sent or still owed. Payments can still be marked
+  after closing; **Reopen…** (with a reason) fixes a sale or the timeline.
+- Admins can turn on **Remind recipients to confirm** (Settings → Apps):
+  a day after a payment is marked sent and still unconfirmed, its
+  recipient gets one ping asking if it arrived.
+- **Delete session…** at the foot of **Record** removes the session and
+  everything on it (runs, loot, sales, payments). Whoever runs it can do it
+  at any point until it's closed; an admin can delete any session, closed
+  ones too, to keep the list tidy. One confirm, which lists what goes. It can't be undone, and a receipt already
+  posted to Discord stays there.
+- **Timeline** shows everyone's stretches against the runs. Tap a stretch
+  to fix its times or delete it, or **+** to add one somebody forgot to
+  tap. It works after the session ends too, and every change is logged.
+  A chip on for 4 hours with no tap says **still on?**, a hint to check.
+- **End session** checks everyone out and ends the current run. Its runs stay
+  on the page to be sold and paid out. A session left with no activity for
+  12 hours ends itself, at its last activity.
 
 ### Setup — build the roster
 
@@ -160,7 +271,8 @@ banner.
 
 ### Loot roll (no op needed)
 
-On the Ops home, **🎲 LOOT ROLL** rolls for a single drop: say what dropped,
+On the Ops home, **LOOT ROLL** is one line until you tap **Roll for it**. It
+rolls for a single drop: say what dropped,
 add who's in (org members and guests), pick the mode, and `Start roll`. Share
 the page with `Copy link` so everyone picks Need, Want or Pass on their own
 screen. It uses the same rules and Verify as an op's loot. `Done` closes it

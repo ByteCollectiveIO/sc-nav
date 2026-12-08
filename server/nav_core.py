@@ -4014,17 +4014,113 @@ def run_total_reward(run: dict) -> float:
     return 0.0
 
 
+# ---------------------------------------------------------------------------
+# Run clock (cargo run mode). The planner's run time is a NOMINAL model (QT
+# distance at a fixed cruise speed + 30 s per jump + STOP_DWELL_S per stop)
+# that testers report runs about half of real multi-stop time. The clock is how
+# the real time gets measured: the player starts it on undocking, pauses it
+# for anything that isn't the run, and run completion closes it. `clock` on the
+# run blob = {"segments": [[start_iso, end_iso | None], ...]}; an open last
+# segment = running. A completed timed run stores `actual_time_s`, which
+# replaces the estimate in every stat (`run_time_s`). Per-stop `arrived_at`
+# (watcher position) and `done_at` (cursor passed) stamps ride on the stops so
+# the error can later be split into flight vs time at a stop; nothing fits a
+# model from them yet (wait for real runs).
+# ---------------------------------------------------------------------------
+
+def _iso_ts(s) -> float | None:
+    try:
+        return datetime.fromisoformat(s).timestamp() if s else None
+    except (TypeError, ValueError):
+        return None
+
+
+def run_clock_elapsed_s(clock, now_ts: float) -> float:
+    """Seconds the run clock has run: closed segments plus an open one up to
+    `now_ts`. Malformed segments count as zero, never negative."""
+    total = 0.0
+    for seg in (clock or {}).get("segments") or []:
+        if not isinstance(seg, (list, tuple)) or len(seg) != 2:
+            continue
+        a = _iso_ts(seg[0])
+        b = _iso_ts(seg[1]) if seg[1] else now_ts
+        if a is not None and b is not None and b > a:
+            total += b - a
+    return total
+
+
+def run_clock_running(clock) -> bool:
+    segs = (clock or {}).get("segments") or []
+    return bool(segs) and segs[-1][1] is None
+
+
+def run_clock_apply(clock, action: str, now_iso: str) -> dict:
+    """`start` opens a segment (start and resume are the same act), `pause`
+    closes the open one. Idempotent both ways: a double-tap is a no-op."""
+    segs = [list(s) for s in ((clock or {}).get("segments") or [])]
+    running = bool(segs) and segs[-1][1] is None
+    if action == "start" and not running:
+        segs.append([now_iso, None])
+    elif action == "pause" and running:
+        segs[-1][1] = now_iso
+    elif action not in ("start", "pause"):
+        raise ValueError(f"unknown clock action {action!r}")
+    return {"segments": segs}
+
+
+def run_clock_view(clock, now_ts: float) -> dict:
+    return {"running": run_clock_running(clock),
+            "elapsed_s": round(run_clock_elapsed_s(clock, now_ts), 1),
+            "started": bool((clock or {}).get("segments"))}
+
+
+# A clocked time this far under the estimate is a clock started late (at the
+# last stop, say), not a fast run: the model UNDER-estimates. Counting it would
+# skew the median and could post a bogus aUEC/hour org record.
+RUN_CLOCK_MIN_S = 120.0
+RUN_CLOCK_MIN_FRACTION = 0.25
+
+
+def run_clock_counts(clocked_s: float, est_s) -> bool:
+    return clocked_s >= max(RUN_CLOCK_MIN_S, RUN_CLOCK_MIN_FRACTION * float(est_s or 0))
+
+
+def run_time_s(run: dict) -> float:
+    """The time a completed run took: its clocked time when it was timed, else
+    the planner's estimate (all runs before the clock, and untimed ones)."""
+    actual = run.get("actual_time_s")
+    if actual:
+        return float(actual)
+    return float(run.get("total_time_s") or 0)
+
+
+def run_time_ratio(runs):
+    """Median clocked ÷ estimated time over the timed runs, and how many there
+    were — the planner's error as measured, and the seed of any later
+    calibration. Median, because a pilot who forgot to pause is in the sample."""
+    ratios = sorted(float(r["actual_time_s"]) / float(r["total_time_s"])
+                    for r in runs
+                    if r.get("actual_time_s") and r.get("total_time_s"))
+    if not ratios:
+        return None, 0
+    n = len(ratios)
+    med = ratios[n // 2] if n % 2 else (ratios[n // 2 - 1] + ratios[n // 2]) / 2
+    return round(med, 2), n
+
+
 def derive_run_stats(runs) -> dict:
     """Headline hauling analytics over a member's completed runs: totals plus the
     overall aUEC/hour (reward ÷ run time). Pure derivation over the stored blobs;
-    runs predating reward/time capture contribute 0 and are simply diluted."""
+    runs predating reward/time capture contribute 0 and are simply diluted. Run
+    time is the clocked time where a run was timed (`run_time_s`)."""
     total_reward = total_scu = total_dist = total_time = 0.0
     for run in runs:
         total_reward += run_total_reward(run)
         total_scu += packages_scu(run_packages(run))
         total_dist += float(run.get("total_distance_m") or 0)
-        total_time += float(run.get("total_time_s") or 0)
+        total_time += run_time_s(run)
     per_hr = (total_reward / (total_time / 3600.0)) if total_time > 0 else None
+    ratio, timed = run_time_ratio(runs)
     return {
         "num_runs": len(runs),
         "total_reward": round(total_reward, 2),
@@ -4032,13 +4128,15 @@ def derive_run_stats(runs) -> dict:
         "total_distance_m": round(total_dist, 2),
         "total_time_s": round(total_time, 2),
         "auec_per_hour": round(per_hr, 2) if per_hr is not None else None,
+        "timed_runs": timed,
+        "time_ratio": ratio,
     }
 
 
 def _run_rate(run: dict):
     """A run's aUEC/hour, or None when it lacks a positive reward+time to derive one."""
     reward = run_total_reward(run)
-    t = float(run.get("total_time_s") or 0)
+    t = run_time_s(run)
     return (reward / (t / 3600.0)) if (reward > 0 and t > 0) else None
 
 
@@ -6811,6 +6909,322 @@ def plan_op_transfers(balances: dict, order: list | None = None) -> list[dict]:
         if not receivers[r_]:
             del receivers[r_]
     return out
+
+
+# --- repeat runs (docs/mission-profit-tracker.md §4.1–§4.4, #51) ------------
+# A session is a day of the same mission with a crew that comes and goes. The
+# leader taps people on and off; each tap writes one edge of a timed STINT
+# (in → out, out None = on right now). Runs are the stretches between "Run
+# done" taps, and who earned a share of a run is DERIVED from the stints that
+# overlap it — never a roster someone builds. Times are epoch seconds.
+
+RUN_MIN_S = 120      # late / left-early LABEL threshold; also "a run this short is a mis-tap" at End session
+RUN_EDGE_S = 30      # a stretch that only touches the first/last 30 s of a run as a Run done
+                     # carry-over isn't on that run at all (user's call 2026-12-05); anyone
+                     # else present gets a share, however short
+RUN_BOUNCE_S = 120   # back ON within this of going OFF joins the two stints (§4.2)
+RUN_SKEW_S = 60      # a tap stamped this far ahead of the server clock is allowed (clamped)
+
+
+def plan_stint_tap(stints: list[dict], action: str, at: float, now: float,
+                   session_start: float, bounce_s: float = RUN_BOUNCE_S) -> dict:
+    """What one on/off tap does to ONE person's stints ({id, in_at, out_at}).
+
+    Returns {"op": "insert", "in_at"} · {"op": "reopen", "stint_id",
+    "prev_out"} (bounce merge: the last stint simply carries on) ·
+    {"op": "close", "stint_id", "out_at"} — or {"error": key, ...} with key
+    already_on | not_on | future | before_session | overlap (+ "until") |
+    before_in (+ "in_at"). `at` is the time the tap stands for: now, or an
+    earlier time picked with "Earlier…"."""
+    if at > now + RUN_SKEW_S:
+        return {"error": "future"}
+    at = min(at, now)
+    rows = sorted(stints or [], key=lambda s: s["in_at"])
+    open_ = next((s for s in rows if s.get("out_at") is None), None)
+    if action == "on":
+        if open_ is not None:
+            return {"error": "already_on"}
+        if at < session_start:
+            return {"error": "before_session"}
+        last = rows[-1] if rows else None
+        if last is not None and at < last["out_at"]:
+            return {"error": "overlap", "until": last["out_at"]}
+        if last is not None and at - last["out_at"] <= bounce_s:
+            return {"op": "reopen", "stint_id": last["id"], "prev_out": last["out_at"]}
+        return {"op": "insert", "in_at": at}
+    if action == "off":
+        if open_ is None:
+            return {"error": "not_on"}
+        if at <= open_["in_at"]:
+            return {"error": "before_in", "in_at": open_["in_at"]}
+        return {"op": "close", "stint_id": open_["id"], "out_at": at}
+    return {"error": "bad_action"}
+
+
+def plan_stint_retime(stints: list[dict], stint_id: int, edge: str, at: float,
+                      now: float, session_start: float) -> dict:
+    """Move one edge of one stint to `at` ("Earlier…" after a tap). The
+    stint must stay positive and must not run into its neighbours; nothing is
+    merged by a re-time. Returns {"ok": True, "at"} or {"error": key, ...}."""
+    if at > now + RUN_SKEW_S:
+        return {"error": "future"}
+    at = min(at, now)
+    rows = sorted(stints or [], key=lambda s: s["in_at"])
+    i = next((k for k, s in enumerate(rows) if s["id"] == stint_id), None)
+    if i is None:
+        return {"error": "unknown"}
+    s = rows[i]
+    prev_ = rows[i - 1] if i > 0 else None
+    next_ = rows[i + 1] if i + 1 < len(rows) else None
+    if edge == "in":
+        if at < session_start:
+            return {"error": "before_session"}
+        if s.get("out_at") is not None and at >= s["out_at"]:
+            return {"error": "after_out", "out_at": s["out_at"]}
+        if prev_ is not None and at < prev_["out_at"]:
+            return {"error": "overlap", "until": prev_["out_at"]}
+        return {"ok": True, "at": at}
+    if edge == "out":
+        if s.get("out_at") is None:
+            return {"error": "not_off"}
+        if at <= s["in_at"]:
+            return {"error": "before_in", "in_at": s["in_at"]}
+        if next_ is not None and at > next_["in_at"]:
+            return {"error": "overlap", "until": next_["in_at"]}
+        return {"ok": True, "at": at}
+    return {"error": "bad_edge"}
+
+
+def check_stint(stints: list[dict], stint_id, in_at: float, out_at: float | None,
+                session_start: float, limit: float, allow_open: bool) -> dict:
+    """Validate one stint (new: stint_id None, or an edit of `stint_id`)
+    against the same person's other stints — the timeline's fix-it-later
+    edit (docs/mission-profit-tracker.md §4.2). `limit` = the latest time it
+    may reach (now, or when the session ended). out_at None = still on, only
+    allowed while the session runs and only for their latest stretch.
+    Returns {"ok": True} or {"error": key, ...}: before_session · future ·
+    before_in (+in_at) · needs_out · not_latest · overlap (+from, +until)."""
+    if in_at < session_start:
+        return {"error": "before_session"}
+    if in_at > limit + RUN_SKEW_S or (out_at is not None and out_at > limit + RUN_SKEW_S):
+        return {"error": "future"}
+    if out_at is not None and out_at <= in_at:
+        return {"error": "before_in", "in_at": in_at}
+    others = [s for s in stints or [] if s["id"] != stint_id]
+    if out_at is None:
+        if not allow_open:
+            return {"error": "needs_out"}
+        if any(s["in_at"] >= in_at or s.get("out_at") is None for s in others):
+            return {"error": "not_latest"}
+    end = out_at if out_at is not None else float("inf")
+    for s in sorted(others, key=lambda x: x["in_at"]):
+        s_end = s["out_at"] if s.get("out_at") is not None else float("inf")
+        if in_at < s_end and end > s["in_at"]:
+            return {"error": "overlap", "from": s["in_at"], "until": s.get("out_at")}
+    return {"ok": True}
+
+
+def run_crew(stints: list[dict], run_start: float, run_end: float,
+             min_s: float = RUN_MIN_S, edge_s: float = RUN_EDGE_S,
+             ended: bool = True) -> list[dict]:
+    """Who was on a run, from the session's stints ({person_id, in_at,
+    out_at}; out_at None = still on, counted up to `run_end`).
+
+    One row per person on the run, in order of first arrival: {person_id,
+    seconds, share, attendance}. Anyone present gets one equal share (the
+    org's split, §4.4), however short their time: a run logged after the
+    fact has everyone tapped on a few seconds apart (user's call
+    2026-12-05, session 18 on dev). Only EDGE slivers don't count, and a
+    person whose only time on the run is slivers isn't on it at all (not
+    listed): a stretch carried over from the run before and ended within
+    `edge_s` of this run's start (checked off right after Run done), or one
+    begun within `edge_s` of this run's end, well after its start, that
+    carries on past it (tapped on just before Run done: they're on the
+    next run). The second needs `ended` (the current run has no end yet).
+    `attendance` is a LABEL for the record: present / late (first on more
+    than min_s after the start) / left_early (last off more than min_s
+    before the end); it never changes the share."""
+    per: dict = {}
+    for s in stints or []:
+        tin = float(s["in_at"])
+        tout = float(s["out_at"]) if s.get("out_at") is not None else None
+        a = max(tin, run_start)
+        b = min(tout if tout is not None else run_end, run_end)
+        if b <= a:
+            continue
+        carried_off = tin < run_start and tout is not None and tout <= run_start + edge_s
+        joined_at_end = (ended and tin >= run_end - edge_s and tin > run_start + edge_s
+                         and (tout is None or tout >= run_end))
+        if carried_off or joined_at_end:
+            continue
+        p = per.setdefault(s["person_id"], {"person_id": s["person_id"], "seconds": 0.0,
+                                            "first": a, "last": b})
+        p["seconds"] += b - a
+        p["first"] = min(p["first"], a)
+        p["last"] = max(p["last"], b)
+    out = []
+    for p in sorted(per.values(), key=lambda p: (p["first"], str(p["person_id"]))):
+        if p["first"] > run_start + min_s:
+            att = "late"
+        elif p["last"] < run_end - min_s:
+            att = "left_early"
+        else:
+            att = "present"
+        out.append({"person_id": p["person_id"], "seconds": int(round(p["seconds"])),
+                    "share": 1, "attendance": att})
+    return out
+
+
+def _round_exact(values: dict) -> dict:
+    """Round exact (Fraction) amounts to whole aUEC ONCE, largest remainder,
+    so the rounded parts add up to the rounded total (no aUEC leaks per step)."""
+    from fractions import Fraction
+    import math
+    if not values:
+        return {}
+    total = round(sum(values.values(), Fraction(0)))
+    floors = {k: math.floor(v) for k, v in values.items()}
+    left = total - sum(floors.values())
+    order = sorted(values, key=lambda k: (-(values[k] - floors[k]), str(k)))
+    for k in order[:max(0, left)]:
+        floors[k] += 1
+    return floors
+
+
+def loot_carried_weights(lines: list[dict]) -> dict | None:
+    """How much each run carried, from the loot lines a sale sells (#51
+    §4.9.1): {run_id: total qty}. None when the lines don't share one unit
+    (32 SCU and 6 crates can't be added up), so the caller splits evenly."""
+    if not lines or len({str(x["unit"]) for x in lines}) != 1:
+        return None
+    out: dict = {}
+    for x in lines:
+        out[x["run_id"]] = out.get(x["run_id"], 0) + float(x["qty"])
+    return out if all(v > 0 for v in out.values()) else None
+
+
+def session_split(crews: dict, entries: list[dict], fixed: dict | None = None) -> dict:
+    """The money of a repeat-runs session (docs/mission-profit-tracker.md
+    §4.3/§4.5, #51 slice 2) — one list for the whole session, not one per run.
+
+    `crews` = {run_id: [person_id with a share]} (from run_crew). `entries` =
+    live sales/expenses: {id, kind income|expense, amount, holder (person who
+    holds the sale / paid the expense), covers {run_id: weight}}. Each entry is
+    divided across the runs it covers by weight (even = all 1; an uneven split
+    stores the typed amounts as weights), then each run's part equally among
+    that run's crew. Expenses come off before the split and are paid back to
+    whoever paid them — but only on a run that has had a sale: an expense on a
+    run with nothing sold yet is HELD (nobody is charged for fuel before there
+    is cargo money, and its payer is paid back once the run sells). Amounts
+    are summed exactly across every run and rounded once per person.
+
+    Returns {rows: {person: {share, kept, held, paid, owed, balance, runs}},
+    runs: {run_id: {income, expenses, pot, crew}}, unplaced, held_expenses,
+    totals}. balance > 0 = this person sends money, < 0 = receives it (as
+    derive_op_split). Money on a run with nobody sharing it can't be placed:
+    it stays with whoever holds it (`kept`) and shows in `unplaced`.
+
+    `fixed` = {person: aUEC}: amounts the leader typed (user's call
+    2026-12-05: a leader just types what someone gets). A fixed person's
+    share IS that amount; everyone else shares what's left of the split, in
+    proportion to their normal share. If the amounts no longer fit (more
+    than the split, or nobody left to take the rest while it isn't exact),
+    they're ignored and `fixed_ignored` is True, so a voided sale can never
+    leave a split that doesn't add up."""
+    from fractions import Fraction
+    zero = Fraction(0)
+
+    def parts(e):
+        covers = {k: Fraction(v) for k, v in (e.get("covers") or {}).items() if Fraction(v) > 0}
+        wsum = sum(covers.values(), zero)
+        return {k: Fraction(int(e["amount"])) * w / wsum for k, w in covers.items()} if wsum else {}
+
+    run_income: dict = {}
+    for e in entries or []:
+        if e["kind"] != "expense":
+            for rid, part in parts(e).items():
+                run_income[rid] = run_income.get(rid, zero) + part
+    share_x: dict = {}       # each person's exact share of the pots
+    credit_x: dict = {}      # expenses they paid that count (paid back)
+    keep_x: dict = {}        # unplaceable money that stays with its holder
+    held: dict = {}
+    paid: dict = {}
+    runs = {rid: {"income": zero, "expenses": zero, "crew": len(set(c))}
+            for rid, c in (crews or {}).items()}
+    unplaced = zero
+    pending = zero
+    for e in entries or []:
+        amt = int(e["amount"])
+        expense = e["kind"] == "expense"
+        holder = e["holder"]
+        if expense:
+            paid[holder] = paid.get(holder, 0) + amt
+        else:
+            held[holder] = held.get(holder, 0) + amt
+        split_parts = parts(e)
+        if not split_parts:              # covers nothing: it stays with its holder
+            unplaced += -amt if expense else amt
+            if expense:
+                credit_x[holder] = credit_x.get(holder, zero) + amt
+            keep_x[holder] = keep_x.get(holder, zero) + (-amt if expense else amt)
+            continue
+        for rid, part in split_parts.items():
+            if expense and not run_income.get(rid):
+                pending += part           # held until the run sells
+                continue
+            r = runs.setdefault(rid, {"income": zero, "expenses": zero, "crew": 0})
+            r["expenses" if expense else "income"] += part
+            if expense:
+                credit_x[holder] = credit_x.get(holder, zero) + part
+            signed = -part if expense else part
+            crew = sorted(set((crews or {}).get(rid) or []), key=str)
+            if not crew:
+                unplaced += signed
+                keep_x[holder] = keep_x.get(holder, zero) + signed
+                continue
+            for p in crew:
+                share_x[p] = share_x.get(p, zero) + signed / len(crew)
+    fix = {p: Fraction(int(a)) for p, a in (fixed or {}).items() if a is not None}
+    fixed_ignored = False
+    if fix:
+        pool = sum(share_x.values(), zero)
+        rest = {p: v for p, v in share_x.items() if p not in fix}
+        rest_sum = sum(rest.values(), zero)
+        left_over = pool - sum(fix.values(), zero)
+        if pool > 0 and left_over >= 0 and (rest_sum > 0 or left_over == 0):
+            for p in rest:
+                share_x[p] = left_over * rest[p] / rest_sum if rest_sum else zero
+            share_x.update(fix)
+        else:
+            fixed_ignored, fix = True, {}
+    people = set(share_x) | set(keep_x) | set(held) | set(paid)
+    # What each person is owed (share + kept + expenses paid back) is rounded
+    # ONCE; it adds up to everything held, so the balances add up to zero.
+    owed = _round_exact({p: share_x.get(p, zero) + keep_x.get(p, zero) + credit_x.get(p, zero)
+                         for p in people})
+    shares = _round_exact({p: share_x.get(p, zero) for p in people})
+    on_runs: dict = {}
+    for rid, crew in (crews or {}).items():
+        if run_income.get(rid):
+            for p in set(crew):
+                on_runs[p] = on_runs.get(p, 0) + 1
+    rows = {}
+    for p in sorted(people, key=str):
+        rows[p] = {"share": shares.get(p, 0), "kept": round(keep_x.get(p, zero)),
+                   "held": held.get(p, 0), "paid": paid.get(p, 0),
+                   "paid_back": round(credit_x.get(p, zero)), "owed": owed.get(p, 0),
+                   "balance": held.get(p, 0) - owed.get(p, 0), "runs": on_runs.get(p, 0),
+                   "fixed": p in fix}
+    income = sum(held.values())
+    expenses = sum(paid.values())
+    return {"rows": rows,
+            "runs": {rid: {"income": round(r["income"]), "expenses": round(r["expenses"]),
+                           "pot": round(r["income"] - r["expenses"]), "crew": r["crew"]}
+                     for rid, r in runs.items()},
+            "unplaced": round(unplaced), "held_expenses": round(pending),
+            "fixed_ignored": fixed_ignored,
+            "split_total": round(sum(share_x.values(), zero)),
+            "totals": {"income": income, "expenses": expenses, "pot": income - expenses}}
 
 
 # --- fleet roster / squad organizer (#20) ----------------------------------

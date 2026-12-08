@@ -2065,6 +2065,46 @@ class RunStatsTests(unittest.TestCase):
         # 540000 aUEC over 1.5 h
         self.assertEqual(s["auec_per_hour"], 360000.0)
 
+    def test_stats_use_clocked_time_where_a_run_was_timed(self):
+        runs = [
+            # timed: estimate 30 min, really took 60
+            {"total_reward": 100000, "total_time_s": 1800, "actual_time_s": 3600, "packages": {}},
+            # untimed: the estimate stands
+            {"total_reward": 50000, "total_time_s": 1800, "packages": {}},
+        ]
+        s = nav_core.derive_run_stats(runs)
+        self.assertEqual(s["total_time_s"], 5400.0)
+        self.assertEqual(s["auec_per_hour"], 100000.0)
+        self.assertEqual((s["timed_runs"], s["time_ratio"]), (1, 2.0))
+        self.assertEqual(nav_core._run_rate(runs[0]), 100000.0)   # record pings too
+
+    def test_a_clock_started_late_does_not_count(self):
+        self.assertFalse(nav_core.run_clock_counts(5, 1260))       # seconds, vs 21 min planned
+        self.assertFalse(nav_core.run_clock_counts(300, 1260 * 2))  # under a quarter of the plan
+        self.assertFalse(nav_core.run_clock_counts(100, None))     # under the 2 min floor
+        self.assertTrue(nav_core.run_clock_counts(1260 * 2, 1260))
+        self.assertTrue(nav_core.run_clock_counts(900, 1260))      # faster than planned is fine
+
+    def test_time_ratio_is_the_median(self):
+        runs = [{"total_time_s": 100, "actual_time_s": a} for a in (150, 200, 900)]
+        self.assertEqual(nav_core.run_time_ratio(runs), (2.0, 3))
+        self.assertEqual(nav_core.run_time_ratio([{"total_time_s": 100}]), (None, 0))
+
+    def test_run_clock_segments(self):
+        t0 = "2026-12-05T10:00:00+00:00"
+        c = nav_core.run_clock_apply(None, "start", t0)
+        self.assertTrue(nav_core.run_clock_running(c))
+        now = datetime.fromisoformat("2026-12-05T10:10:00+00:00").timestamp()
+        self.assertEqual(nav_core.run_clock_elapsed_s(c, now), 600)
+        c = nav_core.run_clock_apply(c, "pause", "2026-12-05T10:05:00+00:00")
+        self.assertEqual(nav_core.run_clock_apply(c, "pause", "2026-12-05T10:06:00+00:00"), c)  # no-op
+        c = nav_core.run_clock_apply(c, "start", "2026-12-05T10:20:00+00:00")
+        later = datetime.fromisoformat("2026-12-05T10:30:00+00:00").timestamp()
+        self.assertEqual(nav_core.run_clock_elapsed_s(c, later), 300 + 600)   # the pause is not counted
+        self.assertEqual(nav_core.run_clock_elapsed_s({"segments": [["junk", None], [1]]}, later), 0)
+        with self.assertRaises(ValueError):
+            nav_core.run_clock_apply(c, "rewind", t0)
+
     def test_stats_auec_per_hour_null_without_time(self):
         s = nav_core.derive_run_stats([{"total_reward": 1000, "packages": {}}])
         self.assertIsNone(s["auec_per_hour"])
@@ -8672,6 +8712,238 @@ class OpRulesTests(unittest.TestCase):
         self.assertEqual((c["took_part"], c["unmarked"], c["guests"], c["total"]), (2, 1, 1, 4))
 
 
+class RepeatRunTests(unittest.TestCase):
+    """docs/mission-profit-tracker.md §4.2/§4.4 (#51): stint taps, bounce
+    merge, "Earlier…" re-times, and who earned a share of a run."""
+
+    T0 = 1_000_000.0
+
+    def test_tap_on_then_off(self):
+        p = nav_core.plan_stint_tap([], "on", self.T0 + 10, self.T0 + 10, self.T0)
+        self.assertEqual(p, {"op": "insert", "in_at": self.T0 + 10})
+        s = [{"id": 1, "in_at": self.T0 + 10, "out_at": None}]
+        self.assertEqual(nav_core.plan_stint_tap(s, "on", self.T0 + 20, self.T0 + 20, self.T0),
+                         {"error": "already_on"})
+        p = nav_core.plan_stint_tap(s, "off", self.T0 + 900, self.T0 + 900, self.T0)
+        self.assertEqual(p, {"op": "close", "stint_id": 1, "out_at": self.T0 + 900})
+
+    def test_off_needs_an_open_stint_and_a_positive_length(self):
+        self.assertEqual(nav_core.plan_stint_tap([], "off", self.T0, self.T0, self.T0)["error"],
+                         "not_on")
+        s = [{"id": 1, "in_at": self.T0 + 600, "out_at": None}]
+        # "Earlier… 15 min ago" can't put the off before the on.
+        p = nav_core.plan_stint_tap(s, "off", self.T0 + 300, self.T0 + 700, self.T0)
+        self.assertEqual(p, {"error": "before_in", "in_at": self.T0 + 600})
+
+    def test_bounce_merges_within_two_minutes_only(self):
+        s = [{"id": 1, "in_at": self.T0, "out_at": self.T0 + 600}]
+        p = nav_core.plan_stint_tap(s, "on", self.T0 + 600 + 120, self.T0 + 720, self.T0)
+        self.assertEqual(p, {"op": "reopen", "stint_id": 1, "prev_out": self.T0 + 600})
+        p = nav_core.plan_stint_tap(s, "on", self.T0 + 600 + 121, self.T0 + 721, self.T0)
+        self.assertEqual(p["op"], "insert")
+
+    def test_back_dated_on_cannot_overlap_or_precede_the_session(self):
+        s = [{"id": 1, "in_at": self.T0, "out_at": self.T0 + 600}]
+        p = nav_core.plan_stint_tap(s, "on", self.T0 + 300, self.T0 + 3600, self.T0)
+        self.assertEqual(p, {"error": "overlap", "until": self.T0 + 600})
+        p = nav_core.plan_stint_tap([], "on", self.T0 - 5, self.T0 + 10, self.T0)
+        self.assertEqual(p, {"error": "before_session"})
+
+    def test_future_taps_refused_small_skew_clamped(self):
+        self.assertEqual(nav_core.plan_stint_tap([], "on", self.T0 + 500, self.T0 + 100,
+                                                 self.T0)["error"], "future")
+        p = nav_core.plan_stint_tap([], "on", self.T0 + 130, self.T0 + 100, self.T0)
+        self.assertEqual(p, {"op": "insert", "in_at": self.T0 + 100})
+
+    def test_retime_respects_neighbours(self):
+        s = [{"id": 1, "in_at": self.T0, "out_at": self.T0 + 600},
+             {"id": 2, "in_at": self.T0 + 1200, "out_at": self.T0 + 1800}]
+        now = self.T0 + 2000
+        self.assertEqual(nav_core.plan_stint_retime(s, 2, "in", self.T0 + 900, now, self.T0),
+                         {"ok": True, "at": self.T0 + 900})
+        self.assertEqual(nav_core.plan_stint_retime(s, 2, "in", self.T0 + 500, now, self.T0),
+                         {"error": "overlap", "until": self.T0 + 600})
+        self.assertEqual(nav_core.plan_stint_retime(s, 1, "out", self.T0 + 1300, now, self.T0),
+                         {"error": "overlap", "until": self.T0 + 1200})
+        self.assertEqual(nav_core.plan_stint_retime(s, 2, "out", self.T0 + 1100, now,
+                                                    self.T0)["error"], "before_in")
+        self.assertEqual(nav_core.plan_stint_retime(s, 9, "in", self.T0, now, self.T0)["error"],
+                         "unknown")
+
+    def test_check_stint_for_the_timeline(self):
+        T = self.T0
+        s = [{"id": 1, "in_at": T, "out_at": T + 600},
+             {"id": 2, "in_at": T + 1200, "out_at": None}]
+        ok = {"ok": True}
+        # Moving the first stretch inside its gap is fine; into the next isn't.
+        self.assertEqual(nav_core.check_stint(s, 1, T, T + 1000, T, T + 3000, True), ok)
+        self.assertEqual(nav_core.check_stint(s, 1, T, T + 1300, T, T + 3000, True)["error"],
+                         "overlap")
+        # A forgotten stretch added between them.
+        self.assertEqual(nav_core.check_stint(s, None, T + 700, T + 1100, T, T + 3000, True), ok)
+        self.assertEqual(nav_core.check_stint(s, None, T + 500, T + 700, T, T + 3000, True)["error"],
+                         "overlap")
+        # Only the latest stretch may stay open, and only while the session runs.
+        self.assertEqual(nav_core.check_stint(s, 1, T, None, T, T + 3000, True)["error"],
+                         "not_latest")
+        self.assertEqual(nav_core.check_stint(s, 2, T + 1200, None, T, T + 3000, False)["error"],
+                         "needs_out")
+        self.assertEqual(nav_core.check_stint(s, 2, T + 1200, None, T, T + 3000, True), ok)
+        # Bounds: before the session, after the limit, inside out.
+        self.assertEqual(nav_core.check_stint(s, None, T - 1, T + 5, T, T + 3000, True)["error"],
+                         "before_session")
+        self.assertEqual(nav_core.check_stint(s, 2, T + 1200, T + 9000, T, T + 3000, True)["error"],
+                         "future")
+        self.assertEqual(nav_core.check_stint(s, 1, T + 600, T + 600, T, T + 3000, True)["error"],
+                         "before_in")
+
+    def test_anyone_present_is_paid_however_short(self):
+        # Session 18 on dev: a 36 s run logged after the fact, two people
+        # tapped on 8 and 11 s in. All three were on it.
+        st = [{"person_id": "a", "in_at": 0, "out_at": None},
+              {"person_id": "b", "in_at": 8, "out_at": 49},
+              {"person_id": "c", "in_at": 11, "out_at": None}]
+        self.assertEqual({r["person_id"]: r["share"] for r in nav_core.run_crew(st, 0, 36)},
+                         {"a": 1, "b": 1, "c": 1})
+        # A 5 s stretch mid-run is still being there.
+        st = [{"person_id": "a", "in_at": 100, "out_at": 105}]
+        self.assertEqual(nav_core.run_crew(st, 0, 600)[0]["share"], 1)
+
+    def test_edge_slivers_are_not_on_the_run_at_all(self):
+        # Run 2 of session 18: carried over from run 1, checked off 13 s into
+        # run 2. Not on run 2 (not listed), still on run 1.
+        st = [{"person_id": "a", "in_at": 0, "out_at": None},
+              {"person_id": "b", "in_at": 8, "out_at": 49}]
+        self.assertEqual([r["person_id"] for r in nav_core.run_crew(st, 36, 69)], ["a"])
+        self.assertEqual([r["person_id"] for r in nav_core.run_crew(st, 0, 36)], ["a", "b"])
+        # Checked off 31 s in: that's on the run.
+        st = [{"person_id": "b", "in_at": 0, "out_at": 131}]
+        self.assertEqual(len(nav_core.run_crew(st, 100, 700)), 1)
+        # Tapped on 20 s before Run done and carried on: next run's, not this one's.
+        st = [{"person_id": "d", "in_at": 580, "out_at": None}]
+        self.assertEqual(nav_core.run_crew(st, 0, 600), [])
+        # ...but on the CURRENT run (no Run done yet) they're on it.
+        self.assertEqual(len(nav_core.run_crew(st, 0, 600, ended=False)), 1)
+        # A short run: tapped on 10 s in is the start, not the end.
+        st = [{"person_id": "d", "in_at": 10, "out_at": None}]
+        self.assertEqual(len(nav_core.run_crew(st, 0, 25)), 1)
+
+    def test_run_crew_equal_shares_and_labels(self):
+        start, end = self.T0, self.T0 + 3600
+        stints = [
+            {"person_id": "a", "in_at": self.T0 - 600, "out_at": None},          # whole run
+            {"person_id": "b", "in_at": self.T0 + 1200, "out_at": None},         # joined late
+            {"person_id": "c", "in_at": self.T0, "out_at": self.T0 + 1800},      # left early
+            {"person_id": "d", "in_at": end - 20, "out_at": None},               # tapped on at Run done
+            {"person_id": "e", "in_at": self.T0 + 600, "out_at": self.T0 + 615},  # two short stints
+            {"person_id": "e", "in_at": self.T0 + 900, "out_at": self.T0 + 920},  # add up to 35 s
+            {"person_id": "f", "in_at": self.T0 - 900, "out_at": self.T0 - 10},  # before the run
+        ]
+        crew = {c["person_id"]: c for c in nav_core.run_crew(stints, start, end)}
+        self.assertNotIn("f", crew)
+        self.assertNotIn("d", crew)
+        self.assertEqual({k: v["share"] for k, v in crew.items()},
+                         {"a": 1, "b": 1, "c": 1, "e": 1})
+        self.assertEqual(crew["a"]["attendance"], "present")
+        self.assertEqual(crew["b"]["attendance"], "late")
+        self.assertEqual(crew["c"]["attendance"], "left_early")
+        self.assertEqual(crew["a"]["seconds"], 3600)
+        self.assertEqual(crew["e"]["seconds"], 35)
+        # Rows come in order of first arrival on the run.
+        self.assertEqual([c["person_id"] for c in nav_core.run_crew(stints, start, end)],
+                         ["a", "c", "e", "b"])
+
+
+class SessionSplitTests(unittest.TestCase):
+    """docs/mission-profit-tracker.md §4.3/§4.5 (#51 slice 2): sales across
+    runs, equal shares per run, expenses first, one rounding per person."""
+
+    def _sum0(self, s):
+        self.assertEqual(sum(r["balance"] for r in s["rows"].values()), 0)
+
+    def test_sale_divided_evenly_across_runs_then_per_crew(self):
+        crews = {1: ["L", "a", "b"], 2: ["L", "a"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 900, "holder": "L", "covers": {1: 1, 2: 1}}])
+        r = s["rows"]
+        self.assertEqual((r["L"]["share"], r["a"]["share"], r["b"]["share"]), (375, 375, 150))
+        # The leader holds it all: they keep their own share, send the rest.
+        self.assertEqual(r["L"]["balance"], 900 - 375)
+        self.assertEqual(r["b"]["balance"], -150)
+        self.assertEqual(s["runs"][1]["pot"], 450)
+        self.assertEqual((r["L"]["runs"], r["b"]["runs"]), (2, 1))
+        self._sum0(s)
+
+    def test_rounds_once_per_person_not_per_step(self):
+        crews = {1: ["a", "b", "c"], 2: ["a", "b", "c"], 3: ["a", "b", "c"], 4: ["a", "b", "c"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 1000, "holder": "a",
+             "covers": {1: 1, 2: 1, 3: 1, 4: 1}}])
+        shares = sorted(r["share"] for r in s["rows"].values())
+        self.assertEqual(shares, [333, 333, 334])
+        self._sum0(s)
+
+    def test_expenses_come_off_first_and_are_paid_back(self):
+        crews = {1: ["L", "a"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 1000, "holder": "L", "covers": {1: 1}},
+            {"id": 2, "kind": "expense", "amount": 200, "holder": "a", "covers": {1: 1}}])
+        r = s["rows"]
+        self.assertEqual((r["L"]["share"], r["a"]["share"]), (400, 400))
+        self.assertEqual(r["a"]["owed"], 600)            # share + the fuel they paid
+        self.assertEqual(r["a"]["balance"], -600)
+        self.assertEqual(s["totals"]["pot"], 800)
+        self._sum0(s)
+
+    def test_loot_carried_weights(self):
+        lines = [{"run_id": 3, "qty": 32, "unit": "scu"}, {"run_id": 3, "qty": 4, "unit": "scu"},
+                 {"run_id": 4, "qty": 14, "unit": "scu"}]
+        w = nav_core.loot_carried_weights(lines)
+        self.assertEqual(w, {3: 36.0, 4: 14.0})
+        # 1,450,000 split 36:14 across the runs, then each run's crew.
+        s = nav_core.session_split({3: ["a"], 4: ["b"]}, [
+            {"id": 1, "kind": "income", "amount": 1_450_000, "holder": "a", "covers": w}])
+        self.assertEqual(s["runs"][3]["pot"], 1_044_000)
+        self.assertEqual(s["runs"][4]["pot"], 406_000)
+        self.assertIsNone(nav_core.loot_carried_weights(lines + [{"run_id": 4, "qty": 6, "unit": "pcs"}]))
+        self.assertIsNone(nav_core.loot_carried_weights([]))
+
+    def test_expense_on_an_unsold_run_is_held_until_it_sells(self):
+        crews = {1: ["L", "a"], 2: ["L", "a", "b"]}
+        fuel = {"id": 2, "kind": "expense", "amount": 600, "holder": "a", "covers": {1: 1, 2: 1}}
+        sale1 = {"id": 1, "kind": "income", "amount": 1000, "holder": "L", "covers": {1: 1}}
+        s = nav_core.session_split(crews, [sale1, fuel])
+        # Run 1 sold: its 300 of fuel comes off and is paid back to a. Run 2
+        # hasn't sold: b is charged nothing, and a waits for the other 300.
+        self.assertEqual(s["held_expenses"], 300)
+        self.assertNotIn("b", s["rows"])                      # nothing in play for b yet
+        self.assertEqual((s["rows"]["L"]["share"], s["rows"]["a"]["share"]), (350, 350))
+        self.assertEqual(s["rows"]["a"]["owed"], 650)
+        self._sum0(s)
+        sale2 = {"id": 3, "kind": "income", "amount": 900, "holder": "L", "covers": {2: 1}}
+        s = nav_core.session_split(crews, [sale1, fuel, sale2])
+        self.assertEqual(s["held_expenses"], 0)
+        self.assertEqual(s["rows"]["b"]["share"], 200)        # (900 − 300) ÷ 3
+        self.assertEqual(s["rows"]["a"]["owed"], 350 + 200 + 600)
+        self._sum0(s)
+
+    def test_uneven_split_by_typed_amounts(self):
+        crews = {1: ["a"], 2: ["b"]}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 1000, "holder": "a", "covers": {1: 700, 2: 300}}])
+        self.assertEqual((s["rows"]["a"]["share"], s["rows"]["b"]["share"]), (700, 300))
+        self._sum0(s)
+
+    def test_money_on_a_run_with_no_crew_stays_with_the_holder(self):
+        crews = {1: ["a", "b"], 2: []}
+        s = nav_core.session_split(crews, [
+            {"id": 1, "kind": "income", "amount": 600, "holder": "a", "covers": {1: 1, 2: 1}}])
+        self.assertEqual(s["unplaced"], 300)
+        self.assertEqual((s["rows"]["a"]["share"], s["rows"]["a"]["kept"]), (150, 300))
+        self.assertEqual(s["rows"]["b"]["balance"], -150)
+        self._sum0(s)
+
+
 class OpMoneyTests(unittest.TestCase):
     """docs/event-operations.md §4/§6: rules, the split, and transfers."""
 
@@ -9183,3 +9455,40 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main(verbosity=1)
 
+
+
+class SessionSplitFixedTests(unittest.TestCase):
+    """A leader types what someone gets; everyone else shares the rest
+    (user's call 2026-12-05)."""
+
+    def _split(self, fixed):
+        crews = {1: ["a", "b", "c"]}
+        sale = {"id": 1, "kind": "income", "amount": 10_000, "holder": "a", "covers": {1: 1}}
+        return nav_core.session_split(crews, [sale], fixed)
+
+    def test_typed_amount_and_the_rest_shared(self):
+        out = self._split({"b": 5_000})
+        rows = out["rows"]
+        self.assertEqual({p: r["share"] for p, r in rows.items()}, {"a": 2_500, "b": 5_000, "c": 2_500})
+        self.assertTrue(rows["b"]["fixed"]); self.assertFalse(rows["a"]["fixed"])
+        self.assertEqual(sum(r["balance"] for r in rows.values()), 0)
+        self.assertFalse(out["fixed_ignored"])
+
+    def test_someone_with_no_share_can_be_paid(self):
+        rows = self._split({"d": 1_000})["rows"]
+        self.assertEqual(rows["d"]["share"], 1_000)
+        self.assertEqual(rows["a"]["share"] + rows["b"]["share"] + rows["c"]["share"], 9_000)
+
+    def test_zero_takes_someone_off(self):
+        rows = self._split({"c": 0})["rows"]
+        self.assertEqual({p: r["share"] for p, r in rows.items()}, {"a": 5_000, "b": 5_000, "c": 0})
+
+    def test_amounts_that_dont_fit_fall_back_to_the_split(self):
+        for fixed in ({"a": 11_000}, {"a": 3_000, "b": 3_000, "c": 3_000}):
+            out = self._split(fixed)
+            self.assertTrue(out["fixed_ignored"])
+            self.assertEqual(out["rows"]["a"]["share"], 3_334)
+        # Everyone typed AND it adds up exactly: fine.
+        out = self._split({"a": 4_000, "b": 3_000, "c": 3_000})
+        self.assertFalse(out["fixed_ignored"])
+        self.assertEqual(out["rows"]["a"]["share"], 4_000)

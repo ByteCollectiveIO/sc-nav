@@ -19,7 +19,7 @@ tags: app-guide, tutorial, ops
 
 An op moves through four phases, shown as a track at the top of its page: Setup, Live, Settle and Closed. In Setup the leader builds the roster and checks the rules. Live is the mission: attendance, money and loot. Settle is where everyone pays and gets paid. Closed is the finished record.
 
-An op starts one of two ways. A leader clicks Run mission on an Event Planner event, and the signups land on the roster. Or someone starts a quick op from the Ops home for an unplanned run.
+An op starts one of two ways. A leader clicks Run mission on an Event Planner event, and the signups land on the roster. Or someone starts one from the Ops home for an unplanned run: **One mission** for a single op, or **Repeat runs** for the same mission farmed all day while people come and go.
 
 The Ops home lists what's running now, what's settling up, any payments waiting on you, and past records.
 
@@ -64,7 +64,7 @@ If you don't answer, you count as Want. You can't roll until the leader has mark
 
 Do this when you're leading the mission.
 
-1. Start from the event with **Run mission**, or on the Ops home type a name under Quick op and click **Start quick op**.
+1. Start from the event with **Run mission**, or on the Ops home type a name under Start an op, leave **One mission** picked, and click **Start**.
 2. In Setup, add anyone missing from the roster: org members by name, or a guest who isn't in the org with **Add guest**. Add co-leads under **Deputies**.
 3. Check the payout rules and contracts, then click **Start mission**. Rule changes after this need a reason and everyone sees them.
 4. Mark each person Present, Late, Left early, Excused or Absent as they arrive.
