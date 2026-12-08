@@ -8884,9 +8884,10 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
     build 13284307 on 2026-11-28 UTC. These are those readings; a container
     re-sync that brings the placeholder back fails here.
 
-    Not covered: the rotation PHASE. RotationAdjustmentX is our own zero (the
-    game's surface frame is unknown), so body-local coordinates are
-    self-consistent but will not match datamined planet-local ones."""
+    The rotation PHASE is our own zero: RotationAdjustmentX is not the game's
+    (its surface frame is unknown), so body-local coordinates are
+    self-consistent but will not match datamined planet-local ones. That zero
+    has held across one patch and wipe (the anchor tests at the end)."""
 
     # (unix time, x, y, z): one player standing still on the surface.
     STATIONARY = [
@@ -9042,8 +9043,8 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
             far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.AFTER_SECOND_PATCH]
             self.assertGreater(math.dist(far[1], far[0]), 0.5, wrong)
 
-    # (unix time, x, y, z): the anchor for the open question above, whether the
-    # rotation PHASE survives a patch. Every parked-ship set so far sits at a
+    # (unix time, x, y, z): the anchor for the question the sets above left
+    # open, whether the rotation PHASE survives a patch. Every parked-ship set so far sits at a
     # spot the next reset took away. This one can be found again: Covalex Main
     # Site J6IT41 (as Game.log spells it; location_ht_a_logistics_xl_hub_002),
     # build 13359551, 2026-12-05 15:19 UTC, clock-corrected. First the ship on
@@ -9070,6 +9071,32 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
         self.assertGreater(span_km, 40)
         for got, want in zip(local[1], (-212.650, 718.732, 662.041)):
             self.assertAlmostEqual(got, want, delta=0.01)
+
+    # (unix time, x, y, z): the same corner, stood in again after the patch to
+    # build 13371922, which wiped (shard ptu_use1b_13371922_020, 2026-12-08
+    # 03:01 UTC, clock-corrected, PC clock 0.011 s off). z differs from
+    # ANCHOR_FOOT by 1.8 mm and the distance from the spin axis by 15 mm, so it
+    # is the same corner.
+    ANCHOR_FOOT_AFTER_WIPE = (1796698906.231, 6468681080.269045, -3794066794.510149, 662040.842739)
+
+    def test_the_rotation_phase_survives_a_patch_and_wipe(self):
+        before, after = self.ANCHOR_FOOT, self.ANCHOR_FOOT_AFTER_WIPE
+        self.assertEqual(nav_core.detect_container(NAV, after[1:]).name, "Nyx1")
+        self.assertAlmostEqual(after[3], before[3], delta=0.01)
+        axis = [math.hypot(f[1] - self.c.pos[0], f[2] - self.c.pos[1]) for f in (before, after)]
+        self.assertAlmostEqual(axis[1], axis[0], delta=0.05)
+        # 59.7 h = 24.07 turns across a new build and a wipe, and the two
+        # readings land 1.5 m apart on the ground: the phase carried over, so a
+        # body-local point saved on one build is still that place on the next.
+        # (1.5 m is 3 ms of rotation, better than the stamps; ~50 m would have
+        # been as good an answer.) The pair fits 8,928.0001 s, the tightest
+        # period check so far: 0.00001 h either way is 0.46 km out.
+        local = [nav_core.global_to_local_km(self.c, f[1:], f[0]) for f in (before, after)]
+        self.assertLess(math.dist(local[1], local[0]), 0.1)
+        for wrong in (2.47999, 2.48001):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in (before, after)]
+            self.assertGreater(math.dist(far[1], far[0]), 0.3, wrong)
 
 
 if __name__ == "__main__":
