@@ -106,6 +106,22 @@
         },
         "pyro_vi": { "biomes": [{ "biome_name": "Deep Space Permafrost", "description": "Freezing dark frontier rock faces blanketed by eternal frost far from the system's dying star." }] }
       }
+    },
+    "nyx": {
+      "planets": {
+        "nyx1": {
+          "biomes": [
+            { "biome_name": "Swamp", "description": "The Holcomb Territories region: the game files label that sector 'swamp' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Desert", "description": "The Planters Claim region: the game files label that sector 'desert' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Grassland", "description": "The Eastern Expanse region: the game files label that sector 'grass' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Alpine", "description": "The Unified Autonomous Region region: the game files label that sector 'alpine' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Mountains", "description": "The Western Expanse region: the game files label that sector 'mountains' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Forest", "description": "The Keern Region region: the game files label that sector 'forest' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Arctic", "description": "The Northern Reach region: the game files label that sector 'arctic' (5.0 PTU, build 13371922). A region label, not a ground-level map." },
+            { "biome_name": "Beach", "description": "The Fenwick Territories region: the game files label that sector 'beach' (5.0 PTU, build 13371922). A region label, not a ground-level map." }
+          ]
+        }
+      }
     }
   }
 }

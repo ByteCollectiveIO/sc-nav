@@ -5601,6 +5601,61 @@ class WikiCatalogArtifactTests(unittest.TestCase):
         self.assertEqual(len(keys), len(set(keys)))
 
 
+class GamefileLocationTests(unittest.TestCase):
+    """poi/gamefile_locations.json: Nyx I's surface sites, read from the game's
+    object container by tools/sync_gamefile_locations.py. The file is in the
+    body-local frame the server computes in, which is what the first test
+    holds it to."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        cls.records = json.loads(
+            (DATA_DIR / "gamefile_locations.json").read_text(encoding="utf-8"))["locations"]
+
+    def test_a_site_we_stood_on_is_where_the_fixes_put_it(self):
+        # Covalex Main Site J6IT41 against the three fixes taken there (ship on
+        # the site, then a corner of the guild hall, before and after a wipe).
+        site = next(r for r in self.records if r["name"] == "Covalex Main Site J6IT41")
+        self.assertEqual((site["system"], site["container"]), ("Nyx", "Nyx1"))
+        c = NAV.containers[("Nyx", "Nyx1")]
+        K = Nyx1MeasuredRecordTests
+        for t, *pos in (K.ANCHOR_SHIP, K.ANCHOR_FOOT, K.ANCHOR_FOOT_AFTER_WIPE):
+            got = nav_core.global_to_local_km(c, pos, t)
+            self.assertLess(math.dist(got, site["local_km"]), 0.1, got)
+
+    def test_every_record_sits_on_the_planet_under_its_own_name(self):
+        c = NAV.containers[("Nyx", "Nyx1")]
+        self.assertGreater(len(self.records), 1300)
+        for r in self.records:
+            self.assertIn((r["system"], r["container"]), NAV.containers, r["name"])
+            # ground runs from the 1,000 km datum to ~6 km above it
+            r_km = math.dist(r["local_km"], (0, 0, 0))
+            self.assertAlmostEqual(r_km, c.body_radius / 1000.0 + 3.0, delta=3.5, msg=r["name"])
+            self.assertNotEqual(r["name"], "Unoccupied Territory")
+        # the importer dedups by name key: a repeat would silently drop a site
+        keys = [(r["system"], nav_core.wiki_name_key(r["name"])) for r in self.records]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(len({r["uuid"] for r in self.records}), len(self.records))
+
+    def test_import_adds_them_as_gamefile_pois_on_the_body(self):
+        import json
+        nav = load_data(DATA_DIR)
+        wiki = json.loads((DATA_DIR / "locations.json").read_text())["locations"]
+        nav_core.add_wiki_pois(nav, wiki)
+        added = nav_core.add_wiki_pois(nav, self.records, source="gamefile")
+        got = [p for p in nav.pois.values() if p.source == "gamefile"]
+        self.assertEqual(added, len(got))
+        self.assertGreater(added, 1300)
+        site = next(p for p in got if p.name == "Covalex Main Site J6IT41")
+        self.assertEqual(site.container_name, "Nyx1")
+        self.assertEqual(site.type, "Logistics Site")
+        self.assertFalse(site.qt_marker)
+        self.assertGreaterEqual(site.id, nav_core.WIKI_POI_START)
+        # a second pass adds nothing
+        self.assertEqual(nav_core.add_wiki_pois(nav, self.records, source="gamefile"), 0)
+
+
 class WikiPoiImportTests(unittest.TestCase):
     """Backlog #28a/b — wiki-catalog POI import (dedup, id namespace, frames)
     and the always-on arrival-radius enrichment, against the real artifacts."""
@@ -9156,9 +9211,12 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
     build 13284307 on 2026-11-28 UTC. These are those readings; a container
     re-sync that brings the placeholder back fails here.
 
-    Not covered: the rotation PHASE. RotationAdjustmentX is our own zero (the
-    game's surface frame is unknown), so body-local coordinates are
-    self-consistent but will not match datamined planet-local ones."""
+    The rotation PHASE started as our own zero (RotationAdjustmentX 0). The
+    5.0 game files hold no offset, but they do hold planet-local positions for
+    the named sites, and one we stood on fixes it: 117.37874734 degrees, the
+    figure starmap.space also carries. Body-local coordinates now match the
+    datamined planet-local ones, and the phase has held across one patch and
+    wipe (the anchor tests at the end)."""
 
     # (unix time, x, y, z): one player standing still on the surface.
     STATIONARY = [
@@ -9237,10 +9295,13 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
     def test_a_parked_ship_stays_put_over_a_day(self):
         # The long baseline pins the period: the 070 readings fit 8,928.06 s (2.48002 h),
         # so the round 2.48 h holds. The readings scatter up to ~1.5 s against
-        # each other (more than the ~0.3 s clipboard clock; cause unknown),
-        # which is 1.1 km of surface, hence 1.5 km. The first two readings
-        # alone say 2.48023 h, which the next morning's put 3.7 km out: don't
-        # refine the period from one pair.
+        # each other (more than the ~0.3 s clipboard clock), which is 1.1 km of
+        # surface, hence 1.5 km. The likely cause is the PC clock: these stamps
+        # are uncorrected, and the same PC was later measured drifting 0.02 s
+        # to 3.0 s in two days; the clock-corrected sets below scatter ~0.1 s
+        # and fit 8,928.00 s. The first two readings alone say 2.48023 h,
+        # which the next morning's put 3.7 km out: don't refine the period
+        # from one pair.
         local = [nav_core.global_to_local_km(self.c, f[1:], f[0]) for f in self.PARKED]
         for got in local[1:]:
             self.assertLess(math.dist(got, local[0]), 1.5, got)
@@ -9248,6 +9309,147 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
             c = dataclasses.replace(self.c, rotation_speed=wrong)
             far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.PARKED]
             self.assertGreater(math.dist(far[-1], far[0]), 3.0, wrong)
+
+    # (unix time, x, y, z): a parked ship read from the cockpit after the PTU
+    # patch to build 13350365 (shard ptu_use1b_13350365_010, 2026-12-03 23:23
+    # to 2026-12-04 01:30 UTC, two sessions), all corrected for the PC clock.
+    # The patch moved the player to the station, so this is a NEW spot, not the
+    # PARKED one: it shows the planet's position, size and period survived the
+    # patch, and says nothing about whether the rotation phase did. z holds to
+    # 4.3 m and the distance from the spin axis to 0.08 m.
+    AFTER_PATCH = [
+        (1796340192.84, 6468672462.119615, -3795174290.4345, -45913.345375),
+        (1796340416.76, 6468798161.658173, -3795269599.011747, -45914.591208),
+        (1796347195.63, 6468464943.218703, -3793934613.189373, -45914.852113),
+        (1796347805.211, 6468339992.367388, -3794342742.274381, -45917.68731),
+    ]
+
+    def test_the_record_still_fits_after_a_patch(self):
+        local = []
+        for t, *pos in self.AFTER_PATCH:
+            self.assertEqual(nav_core.detect_container(NAV, pos).name, "Nyx1")
+            # high ground: 3.7 km above the 1,000 km datum (the spots before
+            # the patch run 0.0 to 1.0 km)
+            r_km = math.dist(pos, self.c.pos) / 1000.0
+            self.assertAlmostEqual(r_km, 1003.7, delta=0.1)
+            local.append(nav_core.global_to_local_km(self.c, pos, t))
+        # 2.1 h = 0.85 of a turn. Against the first reading the others land
+        # 93 m, 2 m and 19 m away: with clock-corrected stamps the scatter is
+        # ~0.1 s, not the ~1.5 s of the uncorrected PARKED set. The two-hour
+        # pairs fit 8,928.00 and 8,928.03 s, so the round 2.48 h holds on this
+        # build; 0.0002 h either way is 0.4 km out.
+        for got in local[1:]:
+            self.assertLess(math.dist(got, local[0]), 0.2, got)
+        for wrong in (2.4798, 2.4802):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.AFTER_PATCH]
+            self.assertGreater(math.dist(far[-1], far[0]), 0.35, wrong)
+
+    # (unix time, x, y, z): a parked ship read from the cockpit after the next
+    # PTU patch, build 13359551 (shard ptu_use1b_13359551_010, 2026-12-05 01:33
+    # and 14:51 UTC, two sessions), corrected for the PC clock. The reset moved
+    # the ship again, so this is a third spot, in the northern hemisphere this
+    # time. z holds to 0.5 m and the distance from the spin axis to 0.15 m. The
+    # PC clock was 1.488 s slow for the first and 2.986 s slow for the second
+    # (0.02 s two days before): uncorrected, the pair lands 2.1 km apart.
+    AFTER_SECOND_PATCH = [
+        (1796434433.912, 6468771270.27525, -3795252526.123496, 61152.595677),
+        (1796482309.569, 6470337023.808481, -3794320698.701996, 61153.127459),
+    ]
+
+    def test_the_record_still_fits_after_a_second_patch(self):
+        local = []
+        for t, *pos in self.AFTER_SECOND_PATCH:
+            self.assertEqual(nav_core.detect_container(NAV, pos).name, "Nyx1")
+            # 5.2 km above the 1,000 km datum, the tallest spot measured
+            r_km = math.dist(pos, self.c.pos) / 1000.0
+            self.assertAlmostEqual(r_km, 1005.15, delta=0.1)
+            local.append(nav_core.global_to_local_km(self.c, pos, t))
+        # 13.3 h = 5.36 turns, and the two readings land 34 m apart. The pair
+        # fits 8,927.99 s, so the round 2.48 h holds on this build too, now
+        # over the longest clock-corrected span: 0.00005 h either way is
+        # 0.65 km out.
+        self.assertLess(math.dist(local[1], local[0]), 0.2)
+        for wrong in (2.47995, 2.48005):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in self.AFTER_SECOND_PATCH]
+            self.assertGreater(math.dist(far[1], far[0]), 0.5, wrong)
+
+    # (unix time, x, y, z): the anchor for the question the sets above left
+    # open, whether the rotation PHASE survives a patch. Every parked-ship set so far sits at a
+    # spot the next reset took away. This one can be found again: Covalex Main
+    # Site J6IT41 (as Game.log spells it; location_ht_a_logistics_xl_hub_002),
+    # build 13359551, 2026-12-05 15:19 UTC, clock-corrected. First the ship on
+    # the site, then on foot wedged into the front left corner of the guild
+    # hall's side entrance. After a patch, stand in that corner and compare:
+    # z (662,040.8 m) and the distance from the spin axis (749.530 km) do not
+    # depend on time, so they say whether it is the same corner; the body-local
+    # point then says whether the phase moved. At 41.45 N the ground moves
+    # 0.53 km/s, so one reading is good to ~50 m against a 4,710 km circle.
+    ANCHOR_SHIP = (1796483948.275, 6468922770.568325, -3793802246.122333, 662015.151545)
+    ANCHOR_FOOT = (1796484039.871, 6468883512.445232, -3793830384.288086, 662040.844492)
+
+    def test_the_phase_anchor_is_one_place_on_the_ground(self):
+        local = []
+        for t, *pos in (self.ANCHOR_SHIP, self.ANCHOR_FOOT):
+            self.assertEqual(nav_core.detect_container(NAV, pos).name, "Nyx1")
+            r_km = math.dist(pos, self.c.pos) / 1000.0
+            self.assertAlmostEqual(r_km, 1000.05, delta=0.05)     # low ground
+            local.append(nav_core.global_to_local_km(self.c, pos, t))
+        # 92 s apart the two fixes are 48 km apart in the system frame and
+        # 39 m apart on the ground: pad to doorway.
+        self.assertLess(math.dist(local[1], local[0]), 0.1)
+        span_km = math.dist(self.ANCHOR_SHIP[1:], self.ANCHOR_FOOT[1:]) / 1000.0
+        self.assertGreater(span_km, 40)
+        for got, want in zip(local[1], (736.015, -141.693, 662.041)):
+            self.assertAlmostEqual(got, want, delta=0.01)
+
+    # Planet-local metres of the same site in the game's own files: nyx1.socpak
+    # from the 5.0 PTU Data.p4k (build 13371922), the location's pos composed
+    # down sector > cluster > location ("Eastern Expanse" > "Winter Junction" >
+    # "Covalex Main Site J6IT41"). This is the site's origin, not the corner.
+    COVALEX_SITE_GAME_M = (736003.3402259353, -141744.75652262787, 662039.980449011)
+
+    def test_body_local_is_the_games_surface_frame(self):
+        # The record's rotation offset is what makes these agree. With the old
+        # zero the anchor sat 1,281 km (117.38 degrees of longitude) from the
+        # site; with it the ship on the site is 72 m from the origin and the
+        # corner 53 m, on a hub hundreds of metres across. A re-sync or edit
+        # that drops the offset fails here.
+        self.assertAlmostEqual(self.c.rotation_adjustment, 117.37874734, places=6)
+        site_km = [v / 1000.0 for v in self.COVALEX_SITE_GAME_M]
+        for t, *pos in (self.ANCHOR_SHIP, self.ANCHOR_FOOT, self.ANCHOR_FOOT_AFTER_WIPE):
+            got = nav_core.global_to_local_km(self.c, pos, t)
+            self.assertLess(math.dist(got, site_km), 0.1, got)
+        zero = dataclasses.replace(self.c, rotation_adjustment=0.0)
+        old = nav_core.global_to_local_km(zero, self.ANCHOR_FOOT[1:], self.ANCHOR_FOOT[0])
+        self.assertGreater(math.dist(old, site_km), 1000)
+
+    # (unix time, x, y, z): the same corner, stood in again after the patch to
+    # build 13371922, which wiped (shard ptu_use1b_13371922_020, 2026-12-08
+    # 03:01 UTC, clock-corrected, PC clock 0.011 s off). z differs from
+    # ANCHOR_FOOT by 1.8 mm and the distance from the spin axis by 15 mm, so it
+    # is the same corner.
+    ANCHOR_FOOT_AFTER_WIPE = (1796698906.231, 6468681080.269045, -3794066794.510149, 662040.842739)
+
+    def test_the_rotation_phase_survives_a_patch_and_wipe(self):
+        before, after = self.ANCHOR_FOOT, self.ANCHOR_FOOT_AFTER_WIPE
+        self.assertEqual(nav_core.detect_container(NAV, after[1:]).name, "Nyx1")
+        self.assertAlmostEqual(after[3], before[3], delta=0.01)
+        axis = [math.hypot(f[1] - self.c.pos[0], f[2] - self.c.pos[1]) for f in (before, after)]
+        self.assertAlmostEqual(axis[1], axis[0], delta=0.05)
+        # 59.7 h = 24.07 turns across a new build and a wipe, and the two
+        # readings land 1.5 m apart on the ground: the phase carried over, so a
+        # body-local point saved on one build is still that place on the next.
+        # (1.5 m is 3 ms of rotation, better than the stamps; ~50 m would have
+        # been as good an answer.) The pair fits 8,928.0001 s, the tightest
+        # period check so far: 0.00001 h either way is 0.46 km out.
+        local = [nav_core.global_to_local_km(self.c, f[1:], f[0]) for f in (before, after)]
+        self.assertLess(math.dist(local[1], local[0]), 0.1)
+        for wrong in (2.47999, 2.48001):
+            c = dataclasses.replace(self.c, rotation_speed=wrong)
+            far = [nav_core.global_to_local_km(c, f[1:], f[0]) for f in (before, after)]
+            self.assertGreater(math.dist(far[1], far[0]), 0.3, wrong)
 
 
 if __name__ == "__main__":

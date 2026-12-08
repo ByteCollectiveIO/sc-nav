@@ -515,6 +515,26 @@ def load_wiki_frame_aligned() -> dict:
 wiki_frame_aligned = load_wiki_frame_aligned()
 
 
+def load_gamefile_locations() -> list[dict]:
+    """Surface locations read from the game's own object containers
+    (poi/gamefile_locations.json, tools/sync_gamefile_locations.py): today the
+    named sites of Nyx I, which neither starmap.space nor the wiki lists.
+    Committed reference data like the wiki snapshot, so the same code-dir-first
+    lookup; empty list when absent."""
+    for base in (Path(__file__).parent, DATA_DIR):
+        try:
+            locs = json.loads(
+                (base / "gamefile_locations.json").read_text(encoding="utf-8")).get("locations")
+            if locs:
+                return locs
+        except (OSError, json.JSONDecodeError):
+            continue
+    return []
+
+
+gamefile_locations = load_gamefile_locations()
+
+
 def load_shipped_containers() -> list[dict]:
     """Geometry pool for ghost-anchor recovery
     (nav_core.register_ghost_containers): the vendored snapshot plus the
@@ -550,6 +570,9 @@ def _apply_wiki_catalog(fresh: nav_core.NavData) -> nav_core.NavData:
     if wiki_pois_enabled():
         nav_core.add_wiki_pois(fresh, wiki_locations)
         nav_core.upgrade_qt_markers(fresh, wiki_locations)
+        # Game-file sites ride the same opt-in (catalog content, blank-slate
+        # default), after the wiki so its record wins a shared name.
+        nav_core.add_wiki_pois(fresh, gamefile_locations, source="gamefile")
     nav_core.annotate_arrival_radii(fresh, wiki_locations)
     fresh.belts = nav_core.build_belt_registry(fresh, wiki_locations)
     # Gate endpoints — always, like the belts: Pyro's side exists only in this
