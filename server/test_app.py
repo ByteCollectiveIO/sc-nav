@@ -5951,6 +5951,19 @@ class Nyx1FrameMigrationTests(unittest.TestCase):
             Path(tmp.name).unlink(missing_ok=True)
 
 
+class Nyx1BiomeListTests(unittest.TestCase):
+    """The capture forms narrow the biome list by the body the player stands
+    on, keyed on the CONTAINER name lowercased. A key that doesn't match
+    (as 'pyro_i' doesn't match 'Pyro1') silently falls back to the whole
+    system's list."""
+
+    def test_nyx1_offers_its_eight_region_biomes_under_the_container_key(self):
+        c = app.nav.containers[("Nyx", "Nyx1")]
+        got = app.biomes["by_body"][c.system.lower()][c.name.lower()]
+        self.assertEqual(got, ["Alpine", "Arctic", "Beach", "Desert", "Forest",
+                               "Grassland", "Mountains", "Swamp"])
+
+
 class ReferenceDataBundlingTests(unittest.TestCase):
     """The v0.37.1 lesson, pinned: every committed reference file the server
     loads code-dir-first must also be COPY'd into /app in the Dockerfile.
@@ -5966,7 +5979,8 @@ class ReferenceDataBundlingTests(unittest.TestCase):
         self.assertTrue(copy_lines, "Dockerfile lost the code-dir reference-data COPY")
         bundled = " ".join(copy_lines)
         for name in ("quantum_drives.json", "quantum_profiles.json",
-                     "blueprints.json", "locations.json"):
+                     "blueprints.json", "locations.json",
+                     "gamefile_locations.json"):
             self.assertIn(f"poi/{name}", bundled, name)
 
     def test_item_names_union_the_full_catalog_not_just_priced(self):
