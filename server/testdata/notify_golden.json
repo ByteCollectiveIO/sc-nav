@@ -430,6 +430,60 @@
    }
   }
  ],
+ "session_receipt": [
+  {
+   "embed": {
+    "color": 5227511,
+    "description": "<t:1790884800:f> · led by Member 4242 · 2h 15m",
+    "fields": [
+     {
+      "inline": false,
+      "name": "Runs + sales",
+      "value": "0 runs\nSold 0 aUEC · split 0 aUEC"
+     },
+     {
+      "inline": false,
+      "name": "Crew — earned and paid",
+      "value": "Nobody earned a share."
+     },
+     {
+      "inline": false,
+      "name": "Payments",
+      "value": "Every payment sent."
+     }
+    ],
+    "title": "🧾 Receipt: Friday *salvage*",
+    "url": "https://nav.example.org/#/ops/2"
+   }
+  }
+ ],
+ "session_receipt_updated": [
+  {
+   "embed": {
+    "color": 16758605,
+    "description": "<t:1790884800:f> · led by Member 4242 · 2h 15m",
+    "fields": [
+     {
+      "inline": false,
+      "name": "Runs + sales",
+      "value": "0 runs\nSold 0 aUEC · split 0 aUEC"
+     },
+     {
+      "inline": false,
+      "name": "Crew — earned and paid",
+      "value": "Nobody earned a share."
+     },
+     {
+      "inline": false,
+      "name": "Payments",
+      "value": "Every payment sent."
+     }
+    ],
+    "title": "🧾 Receipt updated: Friday *salvage*",
+    "url": "https://nav.example.org/#/ops/2"
+   }
+  }
+ ],
  "warning_lane_deadly": [
   {
    "category": "pirates",

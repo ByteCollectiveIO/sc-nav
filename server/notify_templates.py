@@ -60,6 +60,7 @@ class Template:
     footer: str = ""
     color: int = 0x4FC3F7         # the usual colour (preview); builders may vary it
     color_note: str = ""          # when the builder varies it, say how
+    fields_note: str = ""         # the code-built embed fields, as the preview shows them
 
 
 def _protect(text: str) -> str:
@@ -327,6 +328,19 @@ TEMPLATES: dict[str, Template] = {
         vars={"heading": Var("Op record / Op record updated", "Op record"),
               "name": Var("Op name", "Rockbreaker", md=True)},
         color=0x4FC3F7, color_note="Amber when an updated record is posted."),
+    # Ops repeat-runs session (#51): the receipt a closed session posts. The
+    # runs, each person's share and the open payments are fields built in code.
+    "session_receipt": Template(
+        "ops_session", "Repeat-runs receipt",
+        title="🧾 {heading}: {name}",
+        description="{start} · led by {leader} · {length}",
+        vars={"heading": Var("Receipt / Receipt updated", "Receipt"),
+              "name": Var("Session name", "Friday salvage", md=True),
+              "start": Var("Started at", "<t:1796083200:f>"),
+              "leader": Var("Led by", "Bolvangar", md=True),
+              "length": Var("How long it ran", "2h 15m")},
+        color=0x4FC3F7, color_note="Amber when an updated receipt is posted.",
+        fields_note="Runs + sales · Crew, earned and paid · Payments"),
     # Intelligence (#50 slice 6). The post is a pointer to the entry, never
     # its body: the app is the record. A report's SALUTE lines ride as embed
     # fields, built in code.
