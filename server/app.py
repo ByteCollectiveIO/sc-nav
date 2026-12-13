@@ -11436,10 +11436,18 @@ def _auec(n) -> str:
 # A record, not a call to action: no @-pings, and payment reminders stay with
 # the Ops tile. Standalone loot rolls never post — they aren't ops.
 
-def _ops_notify_category() -> str | None:
-    """Op records go to their own `ops` webhook once an org has split it off,
-    else to the events one."""
-    return next((c for c in ("ops", "events") if notify.is_configured(c)), None)
+def _ops_notify_category(kind: str | None = "op") -> str | None:
+    """Where an op's posts go. A full op: its own `ops` webhook once an org has
+    split it off, else the events one. A repeat-runs session (kind session/run)
+    tries `ops_session` first, so an org can send quick-op receipts to a
+    channel of their own or, by leaving it unset, to the same one."""
+    chain = ("ops", "events")
+    if kind in _SESSION_POST_KINDS:
+        chain = ("ops_session",) + chain
+    return next((c for c in chain if notify.is_configured(c)), None)
+
+
+_SESSION_POST_KINDS = ("session", "run")
 
 
 _MD_SPECIAL = re.compile(r"([\\*_~`|>\[\]])")
@@ -11525,7 +11533,7 @@ async def _notify_op_closed(op_id: int, updated: bool) -> None:
 
 
 async def _notify_op_reopened(op: dict, by: dict, reason: str, at: str) -> None:
-    cat = _ops_notify_category()
+    cat = _ops_notify_category(op.get("kind"))
     if cat is None or op.get("kind") == "roll":
         return
     await notify.send(cat, "", embed=_embed(
@@ -13330,7 +13338,7 @@ def _session_view(op: dict, user: dict) -> dict:
                     "out_at": x["out_at"]} for x in stints],
         "can_discard": _session_can_delete(op, user),
         "closed_at": op.get("closed_at"),
-        "receipts": _ops_notify_category() is not None,
+        "receipts": _ops_notify_category("session") is not None,
         "log": [{"id": e["id"], "at": e["created_at"], "kind": e["kind"],
                  "actor_name": (_resolve_member_name(e["actor_id"], None)
                                 if e.get("actor_id") else "system"),
@@ -14225,19 +14233,19 @@ def _session_receipt_embed(op: dict, *, updated: bool) -> dict:
                   "they can still be marked on the record.")}]
     for f in fields:
         f["inline"] = False
-    desc = (f"{_discord_ts(op.get('started_at'), 'f')} · led by "
-            f"{_md_plain(_resolve_member_name(op['organizer_id'], None))}")
     mins = _op_minutes(op.get("started_at"), op.get("ended_at"))
-    if mins:
-        desc += f" · {mins // 60}h {mins % 60:02d}m" if mins >= 60 else f" · {mins} min"
-    return _embed(f"🧾 {'Receipt updated' if updated else 'Receipt'}: {op['name']}", desc,
-                  url=_app_url(f"#/ops/{op['id']}"),
-                  color=_EMBED_WARN if updated else _EMBED_INFO, fields=fields)
+    length = ("" if not mins else f"{mins // 60}h {mins % 60:02d}m" if mins >= 60 else f"{mins} min")
+    return _announcement("session_receipt", {
+        "heading": "Receipt updated" if updated else "Receipt", "name": op["name"],
+        "start": _discord_ts(op.get("started_at"), "f") if op.get("started_at") else "",
+        "leader": _resolve_member_name(op["organizer_id"], None), "length": length},
+        url=_app_url(f"#/ops/{op['id']}"),
+        color=_EMBED_WARN if updated else _EMBED_INFO, fields=fields)
 
 
 async def _notify_session_receipt(op_id: int, updated: bool) -> None:
-    cat = _ops_notify_category()
     op = db.get_op(op_id)
+    cat = _ops_notify_category("session")
     if cat is None or op is None or op.get("kind") != "session":
         return
     await notify.send(cat, "", embed=_session_receipt_embed(op, updated=updated),
@@ -14258,7 +14266,7 @@ async def _session_confirm_nudges() -> int:
     it on. Rides the minute sweep loop; returns how many it sent."""
     if not ops_confirm_nudge():
         return 0
-    cat = _ops_notify_category()
+    cat = _ops_notify_category("session")
     if cat is None:
         return 0
     now = datetime.now(timezone.utc)
@@ -18015,6 +18023,8 @@ def _notify_template_channel(key: str) -> str | None:
     cat = notify_templates.TEMPLATES[key].category
     if cat == "ops":
         return _ops_notify_category()
+    if cat == "ops_session":
+        return _ops_notify_category("session")
     if cat.startswith("intel"):
         return _intel_channel(cat)      # a kind's override, else the Intelligence default
     return cat if notify.is_configured(cat) else None
@@ -18047,6 +18057,9 @@ def _notify_template_sample(key: str, draft: dict) -> dict:
                       color=t.color, overrides=draft)
     if t.description is None:
         e["description"] = "(The record itself: attendance, money and loot.)"
+    if t.fields_note:
+        e["fields"] = [{"name": t.fields_note, "value": "(Built from the session itself.)",
+                        "inline": False}]
     return e
 
 

@@ -45,6 +45,10 @@ import db
 # enable toggle: clearing the URL turns that category off.
 CATEGORIES = ("events", "marketplace", "goals", "records", "lfg", "pirates",
               "survey", "ops",
+              # Ops repeat-runs sessions (#51): receipts, reopens, confirm
+              # nudges. Unset = the `ops` channel (then `events`), so an org
+              # opts into a separate channel by setting it.
+              "ops_session",
               # Intelligence (#50 slice 6): one default channel + per-kind
               # overrides; a kind with no override posts to `intel`.
               # `intel_restricted` is never a fallback: unset = RESTRICTED

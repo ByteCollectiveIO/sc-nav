@@ -15501,6 +15501,13 @@ def _notify_golden_run() -> dict:
         op = db.get_op(oid)
         out["op_record"] = [{"embed": app._op_record_embed(op, updated=False)}]
         out["op_record_updated"] = [{"embed": app._op_record_embed(op, updated=True)}]
+        sid = db.create_op({"name": "Friday *salvage*", "organizer_id": "4242", "phase": "closed",
+                            "kind": "session", "started_at": "2026-10-01T20:00:00+00:00",
+                            "created_at": now})
+        db.update_op(sid, {"ended_at": "2026-10-01T22:15:00+00:00"}, now)
+        sess = db.get_op(sid)
+        out["session_receipt"] = [{"embed": app._session_receipt_embed(sess, updated=False)}]
+        out["session_receipt_updated"] = [{"embed": app._session_receipt_embed(sess, updated=True)}]
         # Intelligence (#50 slice 6): published / revised / restricted / nudge.
         db.set_setting(app._ROLE_ALIAS_KEY, json.dumps({"Escort": [{"id": "123456789012345678", "label": "Security"}]}))
 
@@ -15838,6 +15845,33 @@ class NotifyTemplateEditorTests(unittest.TestCase):
         db.set_setting(notify._webhook_key("events"), "")
         op = next(t for t in self.client.get(self.URL).json()["templates"] if t["key"] == "op_closed")
         self.assertFalse(op["webhook_set"])
+
+    def test_session_receipt_template_routes_and_overrides(self):
+        def view():
+            return next(t for t in self.client.get(self.URL).json()["templates"]
+                        if t["key"] == "session_receipt")
+        for k in ("ops", "ops_session"):                   # setUp turns every channel on
+            db.set_setting(notify._webhook_key(k), "")
+        self.assertEqual(view()["channel"], "events")     # session → ops → events
+        db.set_setting(notify._webhook_key("ops"), _GOOD_WEBHOOK)
+        self.assertEqual(view()["channel"], "ops")
+        db.set_setting(notify._webhook_key("ops_session"), _GOOD_WEBHOOK)
+        self.assertEqual(view()["channel"], "ops_session")
+        r = self.client.post(f"{self.URL}/session_receipt/test", json={})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.sent[-1]["category"], "ops_session")
+        # An org's wording reaches the real receipt; the code-built fields stay.
+        r = self.client.put(f"{self.URL}/session_receipt",
+                            json={"title": "💰 {name} paid out", "description": "Run by {leader}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        sid = db.create_op({"name": "Haul", "organizer_id": "1", "phase": "closed", "kind": "session",
+                            "started_at": "2026-10-01T20:00:00+00:00", "created_at": "2026-10-01T20:00:00+00:00"})
+        e = app._session_receipt_embed(db.get_op(sid), updated=False)
+        self.assertEqual(e["title"], "💰 Haul paid out")
+        self.assertTrue(e["description"].startswith("Run by "))
+        self.assertEqual([f["name"] for f in e["fields"]][0], "Runs + sales")
+        for k in ("ops", "ops_session", "events"):
+            db.set_setting(notify._webhook_key(k), "")
 
     def test_corrupt_stored_override_falls_back_to_shipped(self):
         db.set_setting(app._NOTIFY_TPL_PREFIX + "event_cancelled", "{not json")
@@ -18856,6 +18890,24 @@ class RepeatRunsProofApiTests(_RepeatRunsHarness):
         finally:
             notify.send, notify.is_configured = orig_send, orig_cfg
         self.assertEqual(sent, [("ops", "", None)])
+        # An org can give repeat-runs sessions their own channel; a full op's
+        # record still goes to `ops`, and unset `ops` falls back to events.
+        for cfg, want_session, want_op in (({"ops", "ops_session"}, "ops_session", "ops"),
+                                           ({"ops_session", "events"}, "ops_session", "events"),
+                                           ({"ops"}, "ops", "ops"),
+                                           ({"events"}, "events", "events")):
+            with mock.patch.object(notify, "is_configured", lambda c, cfg=cfg: c in cfg):
+                self.assertEqual(app._ops_notify_category("session"), want_session)
+                self.assertEqual(app._ops_notify_category("run"), want_session)
+                self.assertEqual(app._ops_notify_category("op"), want_op)
+        sent.clear()
+        notify.send, notify.is_configured = _capture, (lambda c: c in ("ops", "ops_session"))
+        try:
+            asyncio.run(app._notify_session_receipt(sid, updated=True))
+            asyncio.run(app._notify_op_reopened(db.get_op(sid), {"id": "1"}, "x", "t"))
+        finally:
+            notify.send, notify.is_configured = orig_send, orig_cfg
+        self.assertEqual([c for c, _, _ in sent], ["ops_session", "ops_session"])
         # Reopen needs a reason; it goes back to settling.
         self._as("1")
         self.assertEqual(self.client.post(f"/api/ops/{sid}/session/reopen", json={"reason": ""}).status_code, 422)

@@ -34760,6 +34760,7 @@ const DISCORD_CATS = [
   { key: "pirates",     label: "Danger Board", desc: "new pirate danger warnings (opt-in per post)" },
   { key: "survey",      label: "Surveying",   desc: "new survey zones (opt-in per zone) + belt-survey milestones" },
   { key: "ops",         label: "Ops",         desc: "a closed op's record (and reopens). Unset = posts to Events" },
+  { key: "ops_session", label: "Ops · repeat runs", desc: "a repeat-runs session's receipt, reopens, and payment nudges. Unset = posts to Ops" },
   // Intelligence (#50 slice 6). A forum channel works too: each entry gets its own thread.
   { key: "intel",       label: "Intelligence", desc: "entries the author announces, and every major revision. A forum channel opens a thread per entry" },
   { key: "intel_report", label: "Intel · reports", desc: "reports only. Unset = Intelligence" },
@@ -35080,7 +35081,7 @@ $("img-preview-toggle").onchange = async () => {
 // Critique pass (2026-10-06): unsaved edits are guarded, focus moves in and
 // out of the editor, errors mark their box and block Save, fields are grouped.
 const TPL_CHANNEL = { events: "Events", marketplace: "Marketplace", lfg: "Group Finder",
-  pirates: "Danger Board", goals: "Goals", ops: "Ops" };
+  pirates: "Danger Board", goals: "Goals", ops: "Ops", ops_session: "Ops · repeat runs", ...INTEL_CHANNEL_LABEL };
 const TPL_SLOT_LABEL = { title: "Title", description: "Message body", footer: "Footer (small grey line)" };
 const TPL_GROUP_ORDER = ["When", "Where", "Crew", "Event", "Briefing", ""];
 let tplData = [];
@@ -35325,7 +35326,10 @@ async function refreshTplPreview() {
     const e = d.embed || {};
     $("tpl-prev").style.borderLeftColor = "#" + (e.color || 0).toString(16).padStart(6, "0");
     $("tpl-prev-title").textContent = e.title || "";
-    $("tpl-prev-desc").innerHTML = discordMd(e.description || "");
+    // Code-built sections (a receipt's runs/crew/payments) show as a muted
+    // line, so the body doesn't read as the whole post.
+    $("tpl-prev-desc").innerHTML = discordMd(e.description || "") + (e.fields || []).map(f =>
+      `<div style="color:var(--dc-muted); font-size:12px; margin-top:6px;">${esc(f.name)}: ${esc(f.value)}</div>`).join("");
     $("tpl-prev-foot").textContent = (e.footer && e.footer.text) || "";
   } catch { markTplError("Couldn't render the preview."); }
 }
