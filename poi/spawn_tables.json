@@ -1,0 +1,374 @@
+{
+ "_meta": {
+  "source": "Star Citizen game files (Game2.dcb rock classes; planet .ale spawn tables)",
+  "generated_by": "tools/sync_spawn_tables.py",
+  "build": "5.0.205.33738 (13468618)"
+ },
+ "ores": {
+  "Agricium": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Uncommon"
+  },
+  "Aluminum": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Aphorite": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Aslarite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Uncommon"
+  },
+  "Beradom": {
+   "methods": [
+    "roc"
+   ],
+   "tier": null
+  },
+  "Beryl": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Rare"
+  },
+  "Bexalite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Rare"
+  },
+  "Borase": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Rare"
+  },
+  "Carinite": {
+   "methods": [
+    "roc",
+    "hand"
+   ],
+   "tier": null
+  },
+  "Copper": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Corundum": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Dolivine": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Feynmaline": {
+   "methods": [
+    "roc"
+   ],
+   "tier": null
+  },
+  "Flowstone": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Glacosite": {
+   "methods": [
+    "roc"
+   ],
+   "tier": null
+  },
+  "Gold": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Rare"
+  },
+  "Hadanite": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Hephaestanite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Ice": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Iron": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Jaclium": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Janalite": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Laranite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Uncommon"
+  },
+  "Lindinium": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Epic"
+  },
+  "Ouratite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Epic"
+  },
+  "Quantainium": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Legendary"
+  },
+  "Quartz": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Riccite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Epic"
+  },
+  "Sadaryx": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Saldynium": {
+   "methods": [
+    "hand"
+   ],
+   "tier": null
+  },
+  "Savrilium": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Legendary"
+  },
+  "Silicon": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Stileron": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Legendary"
+  },
+  "Taranite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Rare"
+  },
+  "Tin": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Common"
+  },
+  "Titanium": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Uncommon"
+  },
+  "Torite": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Uncommon"
+  },
+  "Tungsten": {
+   "methods": [
+    "ship"
+   ],
+   "tier": "Uncommon"
+  }
+ },
+ "bodies": {
+  "Nyx/Nyx1": {
+   "ores": [
+    {
+     "name": "Agricium",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Aluminum",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Aphorite",
+     "methods": [
+      "hand"
+     ]
+    },
+    {
+     "name": "Aslarite",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Beryl",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Bexalite",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Copper",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Dolivine",
+     "methods": [
+      "hand"
+     ]
+    },
+    {
+     "name": "Feynmaline",
+     "methods": [
+      "roc"
+     ]
+    },
+    {
+     "name": "Glacosite",
+     "methods": [
+      "roc"
+     ]
+    },
+    {
+     "name": "Gold",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Hephaestanite",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Laranite",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Quartz",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Sadaryx",
+     "methods": [
+      "hand"
+     ]
+    },
+    {
+     "name": "Savrilium",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Tin",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Titanium",
+     "methods": [
+      "ship"
+     ]
+    },
+    {
+     "name": "Torite",
+     "methods": [
+      "ship"
+     ]
+    }
+   ],
+   "harvestables": [
+    "Gatala Fungi",
+    "Heart of the Woods",
+    "Pouchweed",
+    "Sunset Berries"
+   ],
+   "fauna": [
+    "Boreal Quasi Grazer",
+    "Forest Kopion",
+    "Grassland Quasi Grazer",
+    "Marok",
+    "Savannah Kopion"
+   ]
+  }
+ },
+ "aliases": {
+  "caranite": "Carinite"
+ }
+}

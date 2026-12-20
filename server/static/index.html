@@ -1773,12 +1773,12 @@
   .warn-err { font-size: 12px; color: var(--bad); }
 
   /* resource forecast */
-  .fc-row { display: grid; grid-template-columns: 130px 1fr 46px 56px;
+  .fc-row { display: grid; grid-template-columns: 170px 1fr 46px 56px;
     gap: 10px; align-items: center; padding: 3px 0; font-size: 13px; }
   /* name truncates; the value badge never does (it's the actionable part) */
   .fc-ore { display: flex; align-items: baseline; gap: 5px; }
   .fc-ore-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fc-ore .val-chip { flex-shrink: 0; }
+  .fc-ore .val-chip, .fc-ore .mth-chip { flex-shrink: 0; }
   .fc-q { font-size: 11px; color: var(--dim); margin: -2px 0 4px; }
   .fc-bar-outer { background: var(--panel2); border-radius: 4px; height: 11px; overflow: hidden; }
   .fc-bar-inner { display: block; height: 100%; border-radius: 4px; }
@@ -1789,6 +1789,15 @@
   /* mining-value badge ($$$ / $$ / $): worth pausing the survey for? */
   .val-chip { font-size: 10px; font-weight: 700; letter-spacing: .5px;
     white-space: nowrap; cursor: default; }
+  /* mining-method chip (SHIP / ROC / HAND), from the game files. An inline data
+     chip: square-ish, neutral — the method is metadata, not a category hue. */
+  .mth-chip { font-size: 9px; font-weight: 700; letter-spacing: .5px;
+    color: var(--dim); border: 1px solid var(--border); border-radius: 3px;
+    padding: 0 3px; white-space: nowrap; cursor: default; vertical-align: 1px; }
+  /* a picker name this planet's spawn tables never place: still pickable */
+  .poi-opt.off-list { color: var(--dim); }
+  /* "not in <body>'s spawn table — double-check": attention, not error */
+  .offlist-note { color: var(--warn); font-size: 11px; }
   .val-high { color: var(--good); }
   .val-med { color: var(--warn); }
   .val-low { color: var(--dim); }
@@ -2180,7 +2189,7 @@
     .filter-bar input.ti { flex: 1 1 100% !important; min-width: 9rem !important; }
 
     /* fewer columns so a forecast row fits a narrow viewport */
-    .fc-row { grid-template-columns: 92px 1fr 40px; }
+    .fc-row { grid-template-columns: 124px 1fr 40px; }   /* name + method chip + $ */
     .fc-row .fc-n { display: none; }
 
     /* map already handles touch panning via touch-action:none; just shorten it */
@@ -8461,18 +8470,97 @@ async function loadOreSignatures() {
       + ` target="_blank" rel="noopener">Strata (CELD)</a>.` : "";
   }
 }
-const VALUE_TIERS = { high: ["val-high", "$$$", "high value"],
+
+// ---------- spawn tables (game files) ----------
+// /api/spawn_tables (tools/sync_spawn_tables.py, committed per patch): how each
+// ore is mined, read from the game's own rock classes, and per planet the
+// closed list of what its spawn tables can put on the surface (planet tech v5
+// bodies only — Nyx I in 5.0). Presentational, like the Strata RS table: it
+// labels and orders what the org logs and is never counted as a sighting.
+let spawnTables = { ores: {}, bodies: {}, aliases: {} };
+let spawnOreIdx = {};
+let spawnBodyIdx = {};
+const MINING_METHOD = {
+  ship: ["SHIP", "ship mining"],
+  roc: ["ROC", "ground-vehicle (ROC) mining"],
+  hand: ["HAND", "hand mining (multi-tool)"],
+};
+// Bare, lowercased, with the feed's spelling folded to the game's — the key
+// every spawn-table lookup uses ("Caranite (Raw)" -> "carinite").
+function spawnKey(name) {
+  const k = String(name || "").toLowerCase().replace(ORE_SUFFIX_RE, "").trim();
+  const a = (spawnTables.aliases || {})[k];
+  return a ? a.toLowerCase() : k;
+}
+async function loadSpawnTables() {
+  try { spawnTables = await fetch("/api/spawn_tables").then(r => r.json()); } catch {}
+  spawnOreIdx = {};
+  for (const [n, rec] of Object.entries(spawnTables.ores || {})) spawnOreIdx[n.toLowerCase()] = rec;
+  spawnBodyIdx = {};
+  for (const [k, b] of Object.entries(spawnTables.bodies || {})) spawnBodyIdx[k.toLowerCase()] = b;
+}
+// "SHIP" / "ROC" / "HAND" (or "ROC·HAND" where the game has both). Neutral on
+// purpose: the method is metadata about an ore, not a category of its own, so
+// it takes no category hue (DESIGN.md, the Category-Color Rule).
+function oreMethodChip(name) {
+  const rec = spawnOreIdx[spawnKey(name)];
+  if (!rec || !(rec.methods || []).length) return "";
+  const label = rec.methods.map(m => (MINING_METHOD[m] || [m])[0]).join("·");
+  const how = rec.methods.map(m => (MINING_METHOD[m] || [m, m])[1]).join(" or ");
+  const tier = rec.tier ? ` · ${rec.tier.toLowerCase()} rock` : "";
+  return ` <span class="mth-chip" title="${esc(how + tier)} (game files)">${esc(label)}</span>`;
+}
+// The allow-lists for the body you stand on, or null where the game files give
+// none (every Stanton and Pyro body in 5.0). `ores` holds spawnKey()s, `wild`
+// lowercased harvestable + fauna names.
+function bodyAllowLists(system, container) {
+  const b = container && spawnBodyIdx[`${system}/${container}`.toLowerCase()];
+  if (!b) return null;
+  return {
+    body: container,
+    ores: new Set((b.ores || []).map(o => spawnKey(o.name))),
+    wild: new Set([...(b.harvestables || []), ...(b.fauna || [])].map(n => n.toLowerCase())),
+  };
+}
+// Hand both capture pickers the allow-list for where you are. Guarded on the
+// body: this runs on every position frame.
+let spawnAllowKey = null;
+function noteSpawnAllow(system, container) {
+  const key = `${system}/${container || ""}|${Object.keys(spawnBodyIdx).length}`;
+  if (key === spawnAllowKey) return;
+  spawnAllowKey = key;
+  const a = bodyAllowLists(system, container);
+  orePicker.setAllow(a && { body: a.body, keys: a.ores, fold: spawnKey });
+  wildPicker.setAllow(a && { body: a.body, keys: a.wild, fold: (n) => String(n).toLowerCase() });
+  updateNodeOreValue();
+  updateWildValue();
+}
+// The nudge under a capture field when its name isn't in this planet's
+// table: worth a second look (a typo, or the wrong planet), never a block —
+// a new spawn the files don't show is exactly what a survey should catch.
+function offListNote(picker, name) {
+  if (!picker.isOffList(name)) return "";
+  const body = picker.allowBody();
+  return ` <span class="offlist-note" title="the game files list what ${esc(body)}'s surface`
+    + ` spawn tables can place; this name isn't among them">not in ${esc(body)}'s spawn table`
+    + ` — double-check</span>`;
+}
+
+const VALUE_TIERS ={ high: ["val-high", "$$$", "high value"],
                       medium: ["val-med", "$$", "medium value"],
                       low: ["val-low", "$", "low value"] };
 // A trailing * marks a refined-value basis: the raw ore has no market row, so
 // the badge reflects its refined commodity's price (fair relative signal, but
 // you'd refine before selling).
+// An ORE also gets its mining-method chip here (oreMethodChip), so every place
+// that names an ore with its value says how it is mined too, priced or not.
 function oreValueChip(name, category = "resource") {
+  const method = category === "resource" ? oreMethodChip(name) : "";
   const v = oreValueLookup(name, category), t = v && VALUE_TIERS[v.tier];
-  if (!t) return "";
+  if (!t) return method;
   const star = v.refined ? "*" : "";
   const basis = v.refined ? ` (refined value — raw ${esc(name)} isn't sold directly)` : "";
-  return ` <span class="val-chip ${t[0]}" title="${t[2]} — sells ≈${v.sell.toLocaleString()} aUEC/SCU${basis}">${t[1]}${star}</span>`;
+  return method + ` <span class="val-chip ${t[0]}" title="${t[2]} — sells ≈${v.sell.toLocaleString()} aUEC/SCU${basis}">${t[1]}${star}</span>`;
 }
 // Plain-text twin for <option> labels (no HTML allowed inside a <select>).
 // Survey value chips (#37 slice 1): a cluster's org-survey value from the
@@ -8664,6 +8752,7 @@ function render(state) {
   ensureSurfaceZones(state);               // refetches only when the body changes
   renderZoneClaim(state);
   updateBiomes(state.system, c && c.name, state.biome_hint);
+  noteSpawnAllow(state.system, c && c.is_body ? c.name : null);
 
   const d = state.destination;
   $("dest-panel").hidden = !d;
@@ -11136,7 +11225,7 @@ function nodeOre() { return $("node-ore").value.trim(); }
 // Live value hint beside the picker — the "is this node worth mining?" answer
 // at capture time.
 function updateNodeOreValue() {
-  const el = $("node-ore-value"), html = oreValueChip(nodeOre());
+  const el = $("node-ore-value"), html = oreValueChip(nodeOre()) + offListNote(orePicker, nodeOre());
   el.innerHTML = html;
   el.hidden = !html;
   syncCaptureGo("node-arm", nodeOre());
@@ -11172,10 +11261,11 @@ function syncCaptureWaiting(id, what) {
 function updateWildValue() {
   const el = $("wild-value");
   if (!el) return;
-  const html = oreValueChip($("wild-species").value.trim(), "harvestable");
+  const wild = $("wild-species").value.trim();
+  const html = oreValueChip(wild, "harvestable") + offListNote(wildPicker, wild);
   el.innerHTML = html;
   el.hidden = !html;
-  syncCaptureGo("wild-arm", $("wild-species").value);
+  syncCaptureGo("wild-arm", wild);
 }
 
 // ---- sighting pickers: what's likely under your feet, first ---------------
@@ -11207,7 +11297,11 @@ const LIKELY_MIN_P = 0.02;
 // one. It replaced a comma-separated <datalist> box, which could only ever
 // suggest for the FIRST ore — a datalist matches the whole field's text.
 function sightingPicker(cfg) {
-  const st = { vocab: [], groups: [], key: null, values: [] };
+  // `allow` (setAllow): the planet's spawn-table names, {body, keys, fold}. With
+  // it the unranked rest splits into "on <body>" and the names its tables never
+  // place; without it (no table for this body) the picker is exactly as before.
+  const st = { vocab: [], groups: [], key: null, values: [], allow: null };
+  const allowed = (n) => !st.allow || st.allow.keys.has(st.allow.fold(n));
   const input = () => $(cfg.inputId);
   const chosen = (n) => cfg.multi
     && st.values.some(v => v.toLowerCase() === String(n).toLowerCase());
@@ -11262,7 +11356,11 @@ function sightingPicker(cfg) {
       .map(g => ({ ...g, rows: g.rows.filter(r => hit(r.name)) }))
       .filter(g => g.rows.length);
     const ranked = new Set(st.groups.flatMap(g => g.rows.map(r => r.name)));
-    return { groups, rest: st.vocab.filter(n => !ranked.has(n) && hit(n)) };
+    const rest = st.vocab.filter(n => !ranked.has(n) && hit(n));
+    // Allow-listed names first, so the cap never hides an on-planet name
+    // behind off-planet ones (stable: each half keeps its own order).
+    if (st.allow) rest.sort((a, b) => allowed(b) - allowed(a));
+    return { groups, rest };
   }
 
   function head(text) {
@@ -11272,9 +11370,9 @@ function sightingPicker(cfg) {
     return h;
   }
 
-  function option(name, cat, p) {
+  function option(name, cat, p, off) {
     const it = document.createElement("div");
-    it.className = "poi-opt";
+    it.className = off ? "poi-opt off-list" : "poi-opt";
     it.innerHTML = esc(name) + (cat ? oreValueChip(name, cat) : "")
       + (p != null ? ` <span class="muted">${esc(cfg.pText || "likely here")} · ${Math.round(p * 100)}%</span>` : "");
     it._pick = () => { pick(name); $(cfg.inputId + "-drop").hidden = true; };
@@ -11293,8 +11391,18 @@ function sightingPicker(cfg) {
       drop.appendChild(head(g.label));
       for (const r of g.rows) drop.appendChild(option(r.name, g.cat, r.p));
     }
-    if (groups.length && rest.length) drop.appendChild(head("everything else"));
-    for (const n of rest.slice(0, PICK_DROP_CAP)) drop.appendChild(option(n, cfg.restCat, null));
+    // One cap across both halves of the rest, in the order they are shown.
+    const shown = rest.slice(0, PICK_DROP_CAP);
+    if (st.allow) {
+      const on = shown.filter(allowed), off = shown.filter(n => !allowed(n));
+      if (on.length) drop.appendChild(head(`on ${st.allow.body} · game files`));
+      for (const n of on) drop.appendChild(option(n, cfg.restCat, null));
+      if (off.length) drop.appendChild(head(`not in ${st.allow.body}'s spawn table`));
+      for (const n of off) drop.appendChild(option(n, cfg.restCat, null, true));
+    } else {
+      if (groups.length && rest.length) drop.appendChild(head("everything else"));
+      for (const n of shown) drop.appendChild(option(n, cfg.restCat, null));
+    }
     if (rest.length > PICK_DROP_CAP)
       drop.appendChild(head(`+${rest.length - PICK_DROP_CAP} more — keep typing`));
     drop.hidden = groups.reduce((n, g) => n + g.rows.length, 0)
@@ -11387,6 +11495,21 @@ function sightingPicker(cfg) {
       const drop = $(cfg.inputId + "-drop");
       if (drop && !drop.hidden) renderDrop(input().value);
     },
+    // {body, keys: Set, fold: name -> key}, or null for a body with no table.
+    setAllow(allow) {
+      st.allow = allow && allow.keys && allow.keys.size ? allow : null;
+      const drop = $(cfg.inputId + "-drop");
+      if (drop && !drop.hidden) renderDrop(input().value);
+    },
+    // Only a WHOLE known name counts: half-typed text ("a", "Hada") must not
+    // flash the nudge on every keystroke.
+    isOffList(name) {
+      const n = String(name || "").trim();
+      if (!st.allow || !n) return false;
+      const k = st.allow.fold(n);       // "Hadanite (Raw)" and "Hadanite" are one name
+      return !st.allow.keys.has(k) && st.vocab.some(v => st.allow.fold(v) === k);
+    },
+    allowBody() { return st.allow ? st.allow.body : null; },
     // `specs` = [{label, chipLabel?, cat, unit, forecast}] in display order.
     // Guarded on the ranking itself: this runs on every position frame, and
     // rebuilding the lists per frame is pure waste.
@@ -37000,6 +37123,18 @@ function init() {
   // Datamined RS bases (#38): independent of the value badges, so it loads on
   // its own. Repaint the FIELD cheat sheet if it rendered org-only first.
   loadOreSignatures().then(() => { if (haloTabCur === "field") renderHaloRsRef(); });
+  // Game-file spawn tables: method chips on every ore, and the allow-list for
+  // the body you stand on. Repaint what may have drawn before they landed.
+  loadSpawnTables().then(() => {
+    if (lastState) {
+      renderForecast(lastState);
+      renderNearby();
+      const c = lastState.container;
+      noteSpawnAllow(lastState.system, c && c.is_body ? c.name : null);
+    }
+    updateNodeOreValue();
+    if (haloTabCur === "field") renderHaloRsRef();
+  });
   // Show the map from the start so the feature is discoverable; drawMap paints
   // an "awaiting location" notice on the blank canvas until the first
   // /showlocation arrives (render() repopulates it once a fix lands).
