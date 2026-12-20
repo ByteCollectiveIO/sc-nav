@@ -28,7 +28,7 @@ ENV SC_NAV_DATA=/data
 # ghost-anchor recovery) are code-bundled too: existing /data volumes hold a
 # stale pre-vendoring fetch cache that the code-dir copy must shadow
 # (app._static_feed / app.load_shipped_containers read code-dir first).
-COPY poi/quantum_drives.json poi/quantum_profiles.json poi/blueprints.json poi/locations.json poi/gamefile_locations.json poi/containers.json poi/poi.json poi/container_tombstones.json ./
+COPY poi/quantum_drives.json poi/quantum_profiles.json poi/blueprints.json poi/locations.json poi/gamefile_locations.json poi/spawn_tables.json poi/containers.json poi/poi.json poi/container_tombstones.json ./
 
 # The Strata RS sync tool (not committed data — the tool). The server runs it at
 # startup when STRATA_API_KEY is set, writing ore_signatures.json to the data

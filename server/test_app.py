@@ -10528,6 +10528,55 @@ class OreSignatureTests(unittest.TestCase):
         self.assertEqual(r.json(), {"ores": {}, "locations": {}, "attribution": None})
 
 
+class SpawnTableTests(unittest.TestCase):
+    """/api/spawn_tables — the game files' mining methods + per-planet spawn
+    allow-lists (tools/sync_spawn_tables.py), behind the method chips and the
+    capture pickers' "on <body>" grouping."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._user = {"id": "9", "username": "surveyor", "is_admin": False}
+        app.app.dependency_overrides[app.require_session] = lambda: cls._user
+        cls._orig_session_user = app.session_user
+        app.session_user = lambda request: cls._user
+        cls.client = TestClient(app.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        app.app.dependency_overrides.clear()
+        app.session_user = cls._orig_session_user
+
+    def test_committed_table_loads_methods_and_nyx1(self):
+        doc = app.load_spawn_tables()
+        self.assertEqual(doc["ores"]["Gold"]["methods"], ["ship"])
+        self.assertEqual(doc["ores"]["Hadanite"]["methods"], ["hand"])
+        self.assertEqual(doc["ores"]["Glacosite"]["methods"], ["roc"])
+        nyx1 = doc["bodies"]["Nyx/Nyx1"]
+        ores = {o["name"] for o in nyx1["ores"]}
+        self.assertIn("Savrilium", ores)
+        self.assertNotIn("Hadanite", ores)     # a Stanton/Pyro hand ore, not on Nyx I
+        self.assertIn("Pouchweed", nyx1["harvestables"])
+        self.assertIn("Forest Kopion", nyx1["fauna"])
+        # every allow-listed fauna/harvestable name is one the capture pickers offer
+        self.assertLessEqual(set(nyx1["fauna"]), set(app.load_fauna_names()))
+        # UEX's misspelling folds to the game's ore
+        self.assertEqual(doc["aliases"].get("caranite"), "Carinite")
+
+    def test_endpoint_serves_the_table(self):
+        doc = self.client.get("/api/spawn_tables").json()
+        self.assertIn("Nyx/Nyx1", doc["bodies"])
+        self.assertTrue(doc["ores"])
+
+    def test_endpoint_is_not_public(self):
+        # deny-by-default auth_gate: no session, no table
+        app.session_user = lambda request: None
+        try:
+            r = TestClient(app.app).get("/api/spawn_tables", follow_redirects=False)
+        finally:
+            app.session_user = lambda request: self._user
+        self.assertIn(r.status_code, (401, 403, 302, 307))
+
+
 class TradeStopFilterApiTests(unittest.TestCase):
     """Stop-kind filter (#34): keep a big hauler out of places it can't use. The
     solver drops unusable stops; manual legs (the player's explicit pick) are
@@ -14674,6 +14723,11 @@ class CuratedFloraFaunaTests(unittest.TestCase):
         for n in ("Valakkar (Juvenile)", "Valakkar (Apex)",
                   "Irradiated Valakkar (Adult)", "Irradiated Kopion"):
             self.assertIn(n, names)
+        # Nyx I's six creature distributions (5.0 LIVE, the planet's own
+        # nyx1.ale), under the game's species names.
+        for n in ("Boreal Quasi Grazer", "Grassland Quasi Grazer",
+                  "Forest Kopion", "Savannah Kopion", "Marok"):
+            self.assertIn(n, names)
 
     def test_harvestable_supplement_merges_over_feed(self):
         # Pingala Seeds isn't in UEX's commodities feed; the committed
@@ -14688,7 +14742,10 @@ class CuratedFloraFaunaTests(unittest.TestCase):
             app.OFFLINE, app._load_json_list = orig
         self.assertEqual(names, sorted(names))
         self.assertIn("Sunset Berries", names)
-        for n in ("Pingala Seeds", "Fotia Seedpod", "Wuotan Seed", "Bluemoon Fungus"):
+        # Nyx I's harvestables UEX doesn't list (5.0 LIVE): Gatala Fungi on
+        # fauna-sustaining trees, Pouchweed in stagnant water.
+        for n in ("Pingala Seeds", "Fotia Seedpod", "Wuotan Seed", "Bluemoon Fungus",
+                  "Gatala Fungi", "Pouchweed"):
             self.assertIn(n, names)
         self.assertEqual(len(names), len(set(names)))
 

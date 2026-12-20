@@ -60,5 +60,45 @@ class SyncGamefileLocationsTests(unittest.TestCase):
             self.assertEqual((r["system"], r["container"], r["qt_valid"]), ("Nyx", "Nyx1", False))
 
 
+def rec(name, typ, km, uuid):
+    return {"uuid": uuid, "name": name, "type": typ, "local_km": list(km)}
+
+
+class CarryForwardTests(unittest.TestCase):
+    def test_a_patch_keeps_each_sites_uuid_and_name(self):
+        # Last sync: two campsites, a depot, a probe that this patch removes.
+        previous = [rec("Campsite 001", "Campsite", (1, 0, 0), "old-a"),
+                    rec("Campsite 002", "Campsite", (2, 0, 0), "old-b"),
+                    rec("Depot One", "Logistics Site", (3, 0, 0), "old-d"),
+                    rec("Probe", "Probe", (9, 0, 0), "old-p")]
+        # This patch: new guids, the file's order flips the campsite numbers,
+        # positions drift 0.3 m, one campsite is new, and a probe sits where a
+        # campsite used to (a different type never inherits).
+        records = [rec("Campsite 001", "Campsite", (2.0003, 0, 0), "new-b"),
+                   rec("Campsite 002", "Campsite", (1.0003, 0, 0), "new-a"),
+                   rec("Campsite 003", "Campsite", (5, 0, 0), "new-c"),
+                   rec("Depot One", "Logistics Site", (3, 0, 0.0002), "new-d"),
+                   rec("Probe", "Probe", (1, 0, 0), "new-q")]
+        self.assertEqual(S.carry_forward(records, previous), 3)
+        got = {r["uuid"]: r["name"] for r in records}
+        self.assertEqual(got["old-a"], "Campsite 001")
+        self.assertEqual(got["old-b"], "Campsite 002")
+        self.assertEqual(got["old-d"], "Depot One")
+        self.assertEqual(got["new-c"], "Campsite 003")   # next free number
+        self.assertEqual(got["new-q"], "Probe")          # no carried "Probe" left to clash
+        self.assertEqual(len({r["name"] for r in records}), len(records))
+
+    def test_a_new_site_never_takes_a_kept_or_removed_sites_number(self):
+        # Cave 001 is gone this patch, Cave 002 stays, one cave is new: it is
+        # Cave 003, not the freed 001 (an override may still name that one).
+        previous = [rec("Cave 001", "Cave", (7, 0, 0), "old-1"),
+                    rec("Cave 002", "Cave", (1, 0, 0), "old-2")]
+        records = [rec("Cave 001", "Cave", (5, 0, 0), "new-x"),
+                   rec("Cave 002", "Cave", (1, 0, 0), "new-y")]
+        self.assertEqual(S.carry_forward(records, previous), 1)
+        self.assertEqual({r["uuid"]: r["name"] for r in records},
+                         {"old-2": "Cave 002", "new-x": "Cave 003"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

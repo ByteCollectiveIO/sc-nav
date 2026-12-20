@@ -836,6 +836,24 @@ def load_blueprints() -> dict:
     return {}
 
 
+def load_spawn_tables() -> dict:
+    """Load the committed game-file spawn tables (tools/sync_spawn_tables.py):
+    {ores: {name: {methods, tier}}, bodies: {"System/Container": {ores,
+    harvestables, fauna}}, aliases}. The capture pickers read `bodies` as a
+    planet's allow-list and every ore listing reads `ores` for its mining-method
+    chip. Presentational only: nothing here is ever counted as a sighting.
+    Empty (no chips, no allow-list) if the file is absent. Same code-bundled-
+    first loading as load_blueprints — see the Dockerfile COPY."""
+    for base in (Path(__file__).parent, DATA_DIR):
+        try:
+            doc = json.loads((base / "spawn_tables.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if doc.get("ores"):
+            return {k: doc.get(k) or {} for k in ("ores", "bodies", "aliases", "_meta")}
+    return {"ores": {}, "bodies": {}, "aliases": {}, "_meta": {}}
+
+
 def load_ore_signatures() -> dict:
     """Load the RS-signature feed distilled from the Strata (CELD) public API by
     tools/sync_strata.py. Returns the whole document ({_meta, ores, locations});
@@ -1757,6 +1775,7 @@ enrich_ships_quantum(ships)     # attach per-ship quantum fuel/range (#27), when
 fleet_ships = load_fleet_ships()
 blueprints_feed = load_blueprints()     # crafting recipes for commissions (#25)
 ore_signatures = load_ore_signatures()  # datamined RS bases for Prospector's FIELD card
+spawn_tables = load_spawn_tables()      # game-file mining methods + per-planet allow-lists
 item_names = load_item_names()
 item_prices = build_item_prices()
 item_specs = build_item_specs()   # per-item characteristics (needs the catalog cache load_item_names wrote)
@@ -4598,6 +4617,13 @@ async def get_resource_values():
     per ore / harvestable name — the navigator's value badges. Absent name =
     unpriced, and the client shows no badge rather than implying worthless."""
     return resource_values
+
+
+@app.get("/api/spawn_tables")
+async def get_spawn_tables():
+    """What the game files say can spawn where, and how each ore is mined
+    (load_spawn_tables). Static per deploy; the client fetches it once."""
+    return spawn_tables
 
 
 @app.get("/api/ore_signatures")

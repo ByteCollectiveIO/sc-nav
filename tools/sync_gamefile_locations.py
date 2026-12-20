@@ -174,6 +174,69 @@ def build_records(locations: list[dict], system: str, container: str) -> tuple[l
     return records, stats
 
 
+CARRY_TOLERANCE_M = 1.0
+_NUMBERED_RE = re.compile(r"^(.*) (\d+)$")
+
+
+def carry_forward(records: list[dict], previous: list[dict],
+                  tol_m: float = CARRY_TOLERANCE_M) -> int:
+    """Keep each site's identity across patches, in place. A record that sits
+    within `tol_m` of a previous record of the same type takes that record's
+    uuid and name. Both are load-bearing: the app's POI id is crc32(uuid), and
+    admin overrides key on the name. A patch reissues the game's guids and
+    shuffles the file's order, so without this "Campsite 001" would name a
+    different campsite after every sync (5.0 PTU -> LIVE: positions within
+    0.31 m, 1,285 guids new, 646 numbers moved). Records with no match keep
+    their own name unless a carried record has it; a numbered one takes the
+    next number after any its base had in either sync.
+    Returns how many were carried."""
+    pool: dict[str, list[dict]] = {}
+    for p in previous:
+        pool.setdefault(p.get("type"), []).append(p)
+    tol_km = tol_m / 1000.0
+    claimed: set[int] = set()
+    carried, fresh = 0, []
+    for r in records:
+        best, best_d = None, tol_km
+        for p in pool.get(r["type"], ()):
+            if id(p) in claimed:
+                continue
+            d = math.dist(p["local_km"], r["local_km"])
+            if d <= best_d:
+                best, best_d = p, d
+        if best is None:
+            fresh.append(r)
+            continue
+        claimed.add(id(best))
+        r["uuid"], r["name"] = best["uuid"], best["name"]
+        carried += 1
+    fresh_ids = {id(r) for r in fresh}
+    taken = {r["name"].casefold() for r in records if id(r) not in fresh_ids}
+    # A new numbered site counts on from every number the last sync used,
+    # never reusing a removed site's: an override may still name it.
+    top: dict[str, tuple[int, int]] = {}
+    for name in taken | {p["name"].casefold() for p in previous}:
+        m = _NUMBERED_RE.match(name)
+        if m:
+            n, w = top.get(m.group(1), (0, 3))
+            top[m.group(1)] = (max(n, int(m.group(2))), max(w, len(m.group(2))))
+    for r in fresh:
+        m = _NUMBERED_RE.match(r["name"])
+        if not m and r["name"].casefold() not in taken:
+            taken.add(r["name"].casefold())
+            continue
+        base = m.group(1) if m else r["name"]
+        n, w = top.get(base.casefold(), (0, 3))
+        n += 1
+        while f"{base} {n:0{w}d}".casefold() in taken:
+            n += 1
+        r["name"] = f"{base} {n:0{w}d}"
+        top[base.casefold()] = (n, w)
+        taken.add(r["name"].casefold())
+    records.sort(key=lambda r: (r["name"].casefold(), r["uuid"]))
+    return carried
+
+
 def read_container_xml(path: str) -> bytes:
     """The container's main XML: straight from a .socpak (a zip), or a file
     already unpacked from one."""
@@ -209,8 +272,14 @@ def main() -> int:
     if os.path.exists(OUT):
         with open(OUT, encoding="utf-8") as f:
             doc = json.load(f)
-    others = [r for r in doc.get("locations", [])
-              if (r.get("system"), r.get("container")) != (args.system, args.container)]
+    mine = lambda r: (r.get("system"), r.get("container")) == (args.system, args.container)  # noqa: E731
+    previous = [r for r in doc.get("locations", []) if mine(r)]
+    others = [r for r in doc.get("locations", []) if not mine(r)]
+    if previous:
+        carried = carry_forward(records, previous)
+        print(f"  carried forward {carried} of {len(records)} (uuid + name, same type within "
+              f"{CARRY_TOLERANCE_M:g} m); new {len(records) - carried}, "
+              f"gone {len(previous) - carried}")
     meta = doc.get("_meta") or {}
     builds = dict(meta.get("builds") or {})
     builds[f"{args.system}/{args.container}"] = str(args.build)
