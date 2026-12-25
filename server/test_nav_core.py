@@ -5655,6 +5655,22 @@ class GamefileLocationTests(unittest.TestCase):
         # a second pass adds nothing
         self.assertEqual(nav_core.add_wiki_pois(nav, self.records, source="gamefile"), 0)
 
+    def test_every_site_gives_a_bearing_from_the_surface(self):
+        # Field report 2026-12-25 (Nyx I): distance filled in, bearing never
+        # did, because catalog POIs were imported without a lat/lon.
+        nav = load_data(DATA_DIR)
+        nav_core.add_wiki_pois(nav, self.records, source="gamefile")
+        got = [p for p in nav.pois.values() if p.source == "gamefile"]
+        for p in got:
+            self.assertIsNotNone(p.latitude, p.name)
+            self.assertIsNotNone(p.longitude, p.name)
+            self.assertLess(abs(p.height_m), 10_000, p.name)
+        t, *pos = Nyx1MeasuredRecordTests.ANCHOR_FOOT
+        dest = next(p for p in got if p.name == "Addington's Outpost")
+        d = nav_core.compute_state(nav, tuple(pos), t, destination_id=dest.id)["destination"]
+        self.assertIsNotNone(d["surface_distance_m"])
+        self.assertTrue(0 <= d["bearing_deg"] < 360)
+
 
 class WikiPoiImportTests(unittest.TestCase):
     """Backlog #28a/b — wiki-catalog POI import (dedup, id namespace, frames)
