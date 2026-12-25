@@ -16048,7 +16048,7 @@ class LiveEventAnnouncementTests(unittest.TestCase):
         now = "2026-10-01T00:00:00+00:00"
         eid = db.create_event({"organizer_id": "1", "title": "Salvage night", "description": "",
                                "type": ["Raid"], "category": ["PvE"],
-                               "start_at": "2026-12-23T03:35:00+00:00", "max_players": 5,
+                               "start_at": "2099-12-23T03:35:00+00:00", "max_players": 5,
                                "min_players": 0, "roles": [{"role": "Salvage", "needed": 2}],
                                "details": {}, "status": "scheduled", "created_at": now,
                                "updated_at": now, **extra})
@@ -16117,7 +16117,7 @@ class LiveEventAnnouncementTests(unittest.TestCase):
         self.client.post(f"/api/events/{eid}/signup", json={"roles": [], "status": "going"})
         self.client.delete(f"/api/events/{eid}/signup")
         self.client.put(f"/api/events/{eid}/attendees", json={"discord_id": "77", "status": "going"})
-        self.client.patch(f"/api/events/{eid}", json={"title": "Renamed", "start_at": "2026-12-23T03:35:00+00:00",
+        self.client.patch(f"/api/events/{eid}", json={"title": "Renamed", "start_at": "2099-12-23T03:35:00+00:00",
                                                       "types": ["Raid"], "categories": ["PvE"]})
         self.client.delete(f"/api/events/{eid}")
         self.assertEqual(queued, [eid] * 5)
