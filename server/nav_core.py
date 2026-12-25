@@ -458,6 +458,14 @@ def add_wiki_pois(nav: NavData, locations: list[dict], source: str = "wiki") -> 
             pid += 1
         local = rec.get("local_km")
         glob = rec.get("global_m")
+        # These catalogs carry only x/y/z. Without a lat/lon a surface POI has
+        # no bearing or surface distance (_geo_fields) and never draws on the
+        # map, so derive the same fields the starmap feed ships.
+        lat = lon = height = None
+        body = nav.containers.get((rec["system"], rec.get("container"))) if local else None
+        if body is not None and body.is_body:
+            lat, lon, r_km = latlon_from_local(local)
+            height = r_km * 1000.0 - body.body_radius
         nav.pois[pid] = Poi(
             id=pid,
             name=rec["name"],
@@ -466,7 +474,7 @@ def add_wiki_pois(nav: NavData, locations: list[dict], source: str = "wiki") -> 
             type=_WIKI_TYPE_LABELS.get(rec.get("type") or "", rec.get("type") or "Unknown"),
             local_km=tuple(local) if local else None,
             global_m=tuple(glob) if glob else None,
-            latitude=None, longitude=None, height_m=None,
+            latitude=lat, longitude=lon, height_m=height,
             qt_marker=bool(rec.get("qt_valid")),
             source=source,
             arrival_radius_m=rec.get("arrival_m"),

@@ -26732,8 +26732,8 @@ const MASS_PRODUCED_RE = /#\s*\d+\s*(\[[^\]]*\])?\s*$/;
 
 function isZoneLandmark(r) {
   if (r.kind !== "poi") return false;
-  // Unknown height counts as ground: it is auto-captured for org POIs, and the
-  // wiki catalog carries no coordinates at all (so those never get here).
+  // Unknown height counts as ground. Org POIs auto-capture it, and the wiki /
+  // game-file catalogs derive it from x/y/z at import (add_wiki_pois).
   if (r.height_m != null && r.height_m > SURFACE_ZONE_MAX_HEIGHT_M) return false;
   if (ZONE_LANDMARK_SKIP_TYPES.has(r.type)) return false;
   if (MASS_PRODUCED_RE.test(r.name || "")) return false;
