@@ -9468,11 +9468,6 @@ class Nyx1MeasuredRecordTests(unittest.TestCase):
             self.assertGreater(math.dist(far[1], far[0]), 0.3, wrong)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=1)
-
-
-
 class SessionSplitFixedTests(unittest.TestCase):
     """A leader types what someone gets; everyone else shares the rest
     (user's call 2026-12-05)."""
@@ -9508,3 +9503,24 @@ class SessionSplitFixedTests(unittest.TestCase):
         out = self._split({"a": 4_000, "b": 3_000, "c": 3_000})
         self.assertFalse(out["fixed_ignored"])
         self.assertEqual(out["rows"]["a"]["share"], 4_000)
+
+
+class SuiteEntryPointTests(unittest.TestCase):
+    """CI runs each suite as a script, and unittest.main() exits the process, so
+    any test class below it never runs. By 2026-12-25 that had silently dropped
+    tests from all three suites while pytest still ran them."""
+
+    def test_main_guard_is_the_last_statement(self):
+        import ast
+        root = Path(__file__).resolve().parent.parent
+        for rel in ("server/test_nav_core.py", "server/test_app.py", "watcher/test_parse.py"):
+            with self.subTest(rel):
+                body = ast.parse((root / rel).read_text(encoding="utf-8")).body
+                guards = [n for n in body if isinstance(n, ast.If)
+                          and ast.unparse(n.test) == "__name__ == '__main__'"]
+                self.assertEqual(len(guards), 1)
+                self.assertIs(body[-1], guards[0], "move new tests above the __main__ guard")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

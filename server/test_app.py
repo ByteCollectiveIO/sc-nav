@@ -17502,9 +17502,6 @@ class IntelDiscussionTests(unittest.TestCase):
         finally:
             app._RATE_LIMITS["comment"] = old
 
-if __name__ == "__main__":
-    unittest.main(verbosity=1)
-
 
 def _png(w=64, h=48, color=(30, 120, 200), exif=False) -> bytes:
     from PIL import Image
@@ -19384,3 +19381,7 @@ class RepeatRunsRunsCountApiTests(_RepeatRunsHarness):
         v = self.client.post(f"/api/ops/{sid}/session/sales", json={
             "kind": "income", "amount": 100, "roster_id": k, "runs": [v["runs"][0]["id"]]}).json()
         self.assertEqual(next(p for p in v["money"]["people"] if p["name"] == "Kestrel")["runs"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

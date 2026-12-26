@@ -1346,10 +1346,6 @@ class OverlayModeTests(unittest.TestCase):
         self.assertEqual(self._resolve(), "off")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class TokenRedirectTests(unittest.TestCase):
     """The watcher token must never follow a redirect.
 
@@ -1420,3 +1416,7 @@ class HandleVerdictLogTests(unittest.TestCase):
             s._note_handle({"handle": "New", "bound": False,
                             "conflict": "rate_limited"})
         self.assertIn("new to the server", lg.call_args[0][0])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
