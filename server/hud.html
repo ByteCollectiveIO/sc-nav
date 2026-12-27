@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>HUD</title>
+<style>
+  /* The overlay page (#53, docs/overlay-app.md). Its own small file on purpose:
+     it must not pull in the main app. Token values are copied from index.html's
+     THEME TOKENS (test_app pins that they match); see /DESIGN.md. */
+  :root {
+    --bg: #0b0e13; --panel: #141a23; --panel2: #1b2330;
+    --text: #d8e1ee; --dim: #8693a6; --border: #243044;
+    --accent: #4fc3f7; --ink-on-accent: #07101a;
+    --warn: #ffb74d; --good: #66bb6a; --bad: #ef5350;
+    color-scheme: dark;
+  }
+  [data-theme="light"] {
+    --bg: #dbe1ea; --panel: #e6ebf2; --panel2: #eef2f8;
+    --text: #11151c; --dim: #525c70; --border: #aebbce;
+    --accent: #0a6694; --ink-on-accent: #f2f5f9;
+    --warn: #955010; --good: #2a6e2d; --bad: #c62828;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text);
+    font: 15px/1.45 "SF Mono", "Cascadia Code", Consolas, monospace;
+    padding: max(12px, env(safe-area-inset-top)) 12px 12px; }
+  .see-through body, .see-through { background: transparent; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  /* status strip */
+  .strip { display: flex; align-items: center; gap: 10px; color: var(--dim); min-height: 40px;
+    margin-bottom: 10px; }
+  #where { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .fix.warn { color: var(--warn); } .fix.stale { color: var(--bad); }
+  button, .btn { font: inherit; color: var(--text); background: var(--panel2); cursor: pointer;
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; text-decoration: none; }
+  button:hover, .btn:hover { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* widgets */
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    gap: 12px; align-items: start; }
+  .w { background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 16px; min-width: 0; }
+  .w h2 { margin: 0 0 6px; font-size: 12px; font-weight: 400; letter-spacing: 1px; color: var(--dim); }
+  .name { font-size: 20px; line-height: 1.3; overflow-wrap: anywhere; }
+  .dist { font-size: clamp(44px, 13vw, 72px); line-height: 1.15; color: var(--accent);
+    white-space: nowrap; }
+  .dist small { font-size: .4em; color: var(--dim); }
+  .old .dist, .old .facts b { color: var(--dim); }
+  .facts { display: flex; flex-wrap: wrap; gap: 2px 20px; font-size: 18px; }
+  .facts span { color: var(--dim); }
+  .facts b { font-weight: 400; color: var(--text); }
+  .line { color: var(--dim); margin-top: 8px; overflow-wrap: anywhere; }
+  .here { color: var(--good); margin-top: 4px; }
+  .items { list-style: none; margin: 10px 0 0; padding: 0; font-size: 17px; }
+  .items li { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); }
+  .items .do { flex: 0 0 3.2em; color: var(--accent); }
+  .items .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .items .scu { white-space: nowrap; }
+  .alert { padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+  .alert:first-of-type { border-top: 0; padding-top: 0; }
+  .alert b { font-weight: 400; font-size: 18px; color: var(--bad); }
+  .alert.warn b { color: var(--warn); }
+  .alert div { color: var(--dim); }
+  .alert.going { opacity: .45; transition: opacity 5s linear; }
+  @media (prefers-reduced-motion: reduce) { .alert.going { transition: none; } }
+
+  .note { color: var(--dim); padding: 28px 4px; max-width: 60ch; }
+  .note .btn { display: inline-block; margin-top: 12px; }
+
+  /* settings */
+  .set { background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 14px 16px; margin-bottom: 12px; }
+  .set fieldset { border: 0; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap;
+    align-items: center; gap: 6px 14px; }
+  .set legend { float: left; width: 8.5em; padding: 0; }
+  .set label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+  .set input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+  @media (max-width: 560px) { .set legend { width: 100%; color: var(--dim); } }
+  .set .hint { color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="strip">
+    <div id="where">Connecting…</div>
+    <button type="button" id="set-btn" aria-expanded="false" aria-controls="set">Settings</button>
+  </div>
+  <form class="set" id="set" hidden></form>
+  <main>
+    <div class="grid">
+      <section class="w" id="w-nav" aria-label="Navigation" hidden></section>
+      <section class="w" id="w-alerts" aria-label="Alerts" hidden></section>
+      <section class="w" id="w-run" aria-label="Current run" hidden></section>
+    </div>
+    <div class="note" id="note" hidden></div>
+  </main>
+  <div class="sr" id="live" aria-live="polite"></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---------- settings (this browser only) ----------
+// Storage can be missing or refuse (embedded pages, blocked cookies): defaults then.
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const WIDGETS = { nav: "Navigation", alerts: "Alerts", run: "Current run" };
+const prefs = { nav: "auto", alerts: "auto", run: "auto", clear: false, awake: false };
+try {
+  const saved = JSON.parse(store.get("scHud")) || {};
+  for (const k in prefs) {
+    if (typeof prefs[k] === "boolean" ? typeof saved[k] === "boolean"
+        : ["auto", "on", "off"].includes(saved[k])) prefs[k] = saved[k];
+  }
+} catch {}
+{ // same choice as the main app, else what the system asks for
+  const t = store.get("scTheme");
+  document.documentElement.dataset.theme = t === "light" || t === "dark" ? t
+    : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+// ---------- drawing ----------
+// Everything from here to "getting the data" works from a payload alone and
+// must not touch the network: the overlay app will hand payloads to this same
+// code on a page that has none (docs/overlay-app.md; a test checks it).
+const HUD_V = Number("{{HUD_VERSION}}");
+const FIX_WARN_S = 45, FIX_STALE_S = 120;   // same as the watcher's overlay
+const ALERT_S = 60, ALERT_FADE_S = 5;
+const HELP_KIND = { medical: "Medical", combat: "Combat", fuel: "Fuel", stranded: "Stranded", other: "Help" };
+const POINTS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+let hud = null;          // the last payload
+let skew = 0;            // server clock minus ours, seconds
+let conn = "wait";       // wait | live | lost | out (signed out) | full | old (page is outdated)
+let saidConn = "wait";
+const alertSeen = new Map();   // alert key -> when this page first showed it
+let ended = [];                // calls I was answering that have closed
+
+const nowS = () => Date.now() / 1000 + skew;
+function dist(m) {
+  if (m == null) return "—";
+  if (m < 1000) return `${m.toFixed(0)}<small> m</small>`;
+  if (m < 1e6) return `${(m / 1e3).toFixed(1)}<small> km</small>`;
+  if (m < 1e9) return `${(m / 1e6).toFixed(2)}<small> Mm</small>`;
+  return `${(m / 1e9).toFixed(3)}<small> Gm</small>`;
+}
+function span(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, "0")}m`;
+}
+const scu = (x) => `${+Number(x || 0).toFixed(2)} SCU`;
+const fixAge = () => hud && hud.fix_t != null ? Math.max(0, nowS() - hud.fix_t) : null;
+function fixHtml() {
+  const a = fixAge();
+  if (a == null) return "";
+  const cls = a >= FIX_STALE_S ? " stale" : a >= FIX_WARN_S ? " warn" : "";
+  return `<span class="fix${cls}">position ${span(a)} old</span>`;
+}
+
+function navHtml(n) {
+  const h = `<h2>${n && n.help ? "GOING TO HELP" : "DESTINATION"}</h2>`;
+  if (!n) return h + `<div class="line">None set. Pick one in the Navigator.</div>`
+    + (fixHtml() && `<div class="line">${fixHtml()}</div>`);
+  if (n.waiting) return h + `<div class="name">${esc(n.name)}</div>`
+    + `<div class="line">No position yet. In game, open chat and run /showlocation.</div>`;
+  // Both feet on one body: the way over the ground, not the line through it.
+  const d = n.surface_distance_m ?? n.distance_m;
+  const facts = [];
+  if (n.bearing_deg != null) facts.push(`<span>Bearing <b>${POINTS[Math.floor((n.bearing_deg + 22.5) % 360 / 45)]} ${Math.round(n.bearing_deg) % 360}°</b></span>`);
+  if (n.eta_s != null) facts.push(`<span>ETA <b>${span(n.eta_s)}</b></span>`);
+  let out = h + `<div class="name">${esc(n.name)}</div><div class="dist">${dist(d)}</div>`
+    + (facts.length ? `<div class="facts">${facts.join("")}</div>` : "");
+  const at = [n.container !== "Space" && n.container, n.system].filter(Boolean).join(" · ");
+  if (at) out += `<div class="line">${esc(at)}</div>`;
+  if (n.nearest_qt) out += `<div class="line">Nearest jump point: ${esc(n.nearest_qt)}</div>`;
+  if (n.target_t != null) out += `<div class="line">Their position is ${span(nowS() - n.target_t)} old</div>`;
+  return out + `<div class="line">Your ${fixHtml()}${fixAge() >= FIX_STALE_S ? ". Run /showlocation to update." : ""}</div>`;
+}
+
+const DO = { load: "Load", drop: "Drop", buy: "Buy", sell: "Sell" };
+function runHtml(runs) {
+  if (!runs.length) return `<h2>CURRENT RUN</h2><div class="line">No run in progress.</div>`;
+  return runs.map((r) => `<h2>${r.kind === "trade" ? "TRADE RUN · LEG" : "CARGO RUN · STOP"} ${r.n} OF ${r.of}</h2>`
+    + `<div class="name">${esc(r.stop)}</div>`
+    + (r.arrived ? `<div class="here">You're here.</div>` : "")
+    + `<ul class="items">` + r.items.map((x) => `<li><span class="do">${DO[x.do] || ""}</span>`
+        + `<span class="what">${esc(x.name)}</span><span class="scu">${x.part ? "part of " : ""}${scu(x.scu)}</span></li>`).join("")
+    + (r.more ? `<li><span class="what">and ${r.more} more</span></li>` : "")
+    + (r.items.length ? "" : `<li><span class="what">Nothing left to do here.</span></li>`) + `</ul>`
+    + `<div class="line">${r.onboard_scu ?? 0} of ${r.usable_scu ?? 0} SCU aboard`
+    + (r.next ? `<br>Then ${esc(r.next)}` : "") + `</div>`).join(`<div style="height:18px"></div>`);
+}
+
+// One entry per thing worth interrupting for. The key decides when an alert is
+// new again: a danger that moves onto this leg, or a change in who is coming
+// to your own call.
+function alerts(p) {
+  const out = [];
+  for (const c of p.help) {
+    const n = c.responders.length;
+    const coming = n ? `${n} ${n === 1 ? "person" : "people"} responding: ${c.responders.join(", ")}` : "Nobody responding yet";
+    const at = c.place + (c.system && !c.place.toLowerCase().includes(c.system.toLowerCase()) ? ` · ${c.system}` : "");
+    out.push({ key: `h${c.id}${c.mine ? ":" + c.responders.join() : ""}`, cls: "",
+      head: c.mine ? "Your call for help" : `${c.caller} needs help: ${HELP_KIND[c.kind] || c.kind}`,
+      lines: c.mine ? [coming] : [at, c.details, c.coming ? "You're responding" : coming] });
+  }
+  for (const c of ended) out.push({ key: `e${c.id}`, cls: "warn", head: `${c.caller}'s call for help has ended`,
+    lines: ["They're no longer your destination."] });
+  for (const d of p.danger) {
+    out.push({ key: `d${d.id}:${d.leg}:${d.severity}`, cls: d.severity === "deadly" ? "" : "warn",
+      head: `${d.leg === "now" ? "Danger on this leg" : "Danger further on"}: ${d.where}`,
+      lines: [`${d.threat === "pve" ? "NPCs" : "Players"}, ${d.severity}`, d.note, d.leg === "now" || d.stop === d.where ? "" : `On the way to ${d.stop}`] });
+  }
+  return out;
+}
+const alertHtml = (a, going) => `<div class="alert ${a.cls}${going ? " going" : ""}"><b>${esc(a.head)}</b>`
+  + a.lines.filter(Boolean).map((l) => `<div>${esc(l)}</div>`).join("") + `</div>`;
+
+// Replaced only when it changed, so a screen reader or a selection isn't disturbed each second.
+function put(el, html, show) {
+  el.hidden = !show;
+  if (show && el._html !== html) { el.innerHTML = html; el._html = html; }
+}
+function draw() {
+  const ok = hud && conn !== "out" && conn !== "old";
+  const t = Date.now() / 1000;
+  let shown = 0;
+  const vis = (k, has) => { const v = !!ok && (prefs[k] === "on" || (prefs[k] === "auto" && has)); shown += v; return v; };
+
+  const n = ok ? hud.nav : null, navOn = vis("nav", !!n);
+  $("w-nav").classList.toggle("old", !!n && fixAge() >= FIX_STALE_S);
+  put($("w-nav"), navOn ? navHtml(n) : "", navOn);
+
+  const list = ok ? alerts(hud) : [];
+  const fresh = list.filter((a) => !alertSeen.has(a.key));
+  fresh.forEach((a) => alertSeen.set(a.key, t));
+  if (ok) for (const k of [...alertSeen.keys()]) if (!list.some((a) => a.key === k)) alertSeen.delete(k);
+  if (fresh.length && prefs.alerts !== "off") $("live").textContent = fresh.map((a) => [a.head, ...a.lines].filter(Boolean).join(". ")).join(" ");
+  const left = (a) => ALERT_S - (t - alertSeen.get(a.key));
+  const cur = prefs.alerts === "on" ? list : list.filter((a) => left(a) > 0);
+  const alOn = vis("alerts", cur.length > 0);
+  put($("w-alerts"), alOn ? `<h2>ALERTS</h2>` + (cur.map((a) => alertHtml(a, prefs.alerts !== "on" && left(a) <= ALERT_FADE_S)).join("")
+    || `<div class="line">No calls for help, and no danger reported on your route.</div>`) : "", alOn);
+
+  const runs = ok ? hud.runs : [], runOn = vis("run", runs.length > 0);
+  put($("w-run"), runOn ? runHtml(runs) : "", runOn);
+
+  // strip: where you are, and the fix age whenever the Navigation widget isn't there to say it
+  const place = ok && hud.place ? [hud.place.container, hud.place.system].filter(Boolean).join(" · ") || "Deep space" : "";
+  const state = { wait: "Connecting…", lost: "Connection lost, trying again…", full: "Too many HUD pages are open. Close one.",
+    out: "Signed out", old: "This page is out of date" }[conn];
+  if (conn !== saidConn) { $("live").textContent = state || "Connected"; saidConn = conn; }
+  put($("where"), [state && `<span class="fix ${conn === "wait" ? "" : "warn"}">${state}</span>`, esc(place), navOn && n ? "" : ok && fixHtml()]
+    .filter(Boolean).join(" · ") || "Connected", true);
+
+  const all = Object.keys(WIDGETS).every((k) => prefs[k] === "off");
+  put($("note"), conn === "out" ? `Sign in to see your destination, alerts and current run.<br><a class="btn" href="/auth/login?to=hud">Sign in with Discord</a>`
+    : conn === "old" ? `The server has been updated.<br><a class="btn" href="/hud">Reload</a>`
+    : all ? "Every widget is switched off. Turn one on under Settings."
+    : hud && hud.nav == null && !hud.runs.length ? "Nothing to show right now. This page fills in when you set a destination, start a run, or something happens."
+    : "", conn === "out" || conn === "old" || (!!hud && !shown && (all || (hud.nav == null && !hud.runs.length))));
+}
+
+function applyPrefs() {
+  store.set("scHud", JSON.stringify(prefs));
+  document.documentElement.classList.toggle("see-through", prefs.clear);
+  draw();
+}
+$("set").innerHTML = Object.entries(WIDGETS).map(([k, name]) => `<fieldset><legend>${name}</legend>`
+    + [["auto", "When needed"], ["on", "Always"], ["off", "Never"]].map(([v, l]) =>
+      `<label><input type="radio" name="${k}" value="${v}"${prefs[k] === v ? " checked" : ""}> ${l}</label>`).join("") + `</fieldset>`).join("")
+  + `<label><input type="checkbox" name="awake"${prefs.awake ? " checked" : ""}> Keep the screen on</label><br>`
+  + `<label><input type="checkbox" name="clear"${prefs.clear ? " checked" : ""}> See-through background <span class="hint">(for overlay tools)</span></label>`;
+$("set").addEventListener("change", (e) => {
+  prefs[e.target.name] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  applyPrefs(); keepAwake();
+});
+$("set").addEventListener("submit", (e) => e.preventDefault());
+$("set-btn").onclick = () => {
+  const open = $("set").hidden;
+  $("set").hidden = !open;
+  $("set-btn").setAttribute("aria-expanded", open);
+};
+async function keepAwake() {      // the browser drops the lock whenever the page is hidden
+  try {
+    if (prefs.awake && !document.hidden && !(keepAwake.lock && !keepAwake.lock.released))
+      keepAwake.lock = await navigator.wakeLock.request("screen");
+    else if (!prefs.awake && keepAwake.lock) { await keepAwake.lock.release(); keepAwake.lock = null; }
+  } catch {}
+}
+document.addEventListener("visibilitychange", () => { keepAwake(); draw(); });
+
+// The way in: one payload, wherever it came from.
+function hudShow(payload) {
+  if (payload.v !== HUD_V) { conn = "old"; draw(); return; }
+  if (hud) {     // say why a caller I was flying to just disappeared
+    ended = ended.concat(hud.help.filter((c) => c.coming && !payload.help_open.includes(c.id)))
+      .filter((c) => !alertSeen.has(`e${c.id}`) || Date.now() / 1000 - alertSeen.get(`e${c.id}`) < ALERT_S);
+  }
+  hud = payload; skew = payload.now - Date.now() / 1000; conn = "live";
+  draw();
+}
+function hudConn(state) { conn = state; if (state === "out") hud = null; draw(); }
+applyPrefs(); keepAwake();
+setInterval(draw, 1000);
+
+// ---------- getting the data (browser host) ----------
+let ws = null, wait = 1000;
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/hud`);
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "hud") { wait = 1000; hudShow(m.data); }
+  };
+  ws.onclose = (e) => {
+    if (e.code === 1008) { hudConn("out"); return; }     // sign in again; retrying can't help
+    hudConn(e.code === 1013 ? "full" : "lost");
+    setTimeout(connect, e.code === 1013 ? 15000 : wait);
+    wait = Math.min(wait * 2, 15000);
+  };
+}
+setInterval(() => { if (ws && ws.readyState === 1) ws.send("ping"); }, 20000);
+connect();
+</script>
+</body>
+</html>

@@ -46,6 +46,7 @@ import calendar_ics
 import catalog
 import db
 import event_taxonomy
+import hud
 import intel_files
 import intel_md
 import nav_core
@@ -1583,6 +1584,7 @@ app = FastAPI(title="SC Nav", docs_url=None, redoc_url=None, openapi_url=None)
 # a new route is private until someone deliberately lists it here.
 _PUBLIC_EXACT = {
     ("GET", "/"), ("GET", "/index.html"),   # the SPA shell (login splash)
+    ("GET", "/hud"),                        # the overlay page (#53): markup only, no data
     ("GET", "/api/health"),                 # liveness (compose healthcheck)
     # Shown on the pre-auth splash. GET only — POST/DELETE stay admin-gated.
     ("GET", "/api/branding"), ("GET", "/api/org-logo"),
@@ -2671,6 +2673,10 @@ class Session:
         # NEARBY build stays a set lookup, not a per-sample query.
         self.pinned_ids = frozenset(db.list_observation_pins(user["id"]))
         self.ws_clients: set[WebSocket] = set()
+        # Open `/hud` pages (#53). Kept apart from ws_clients: they get only the
+        # HUD payload, never the org boards, and don't put a member on the
+        # who's-online roster (nobody is there to answer).
+        self.hud_clients: set[WebSocket] = set()
 
     def capture_status(self):
         return {
@@ -2941,14 +2947,30 @@ class Session:
     async def push_frame(self, message: str):
         """Fan a pre-built frame out to this session's tabs. Safe to call WITHOUT
         the hub lock: it snapshots its targets and each send is bounded by
-        WS_SEND_TIMEOUT_S, dropping (and closing) any socket that stalls."""
-        targets = list(self.ws_clients)   # copy: a tab may connect/drop mid-send
+        WS_SEND_TIMEOUT_S, dropping (and closing) any socket that stalls.
+
+        Open HUD pages follow every state push with their own smaller payload."""
+        await asyncio.gather(self._send_clients(self.ws_clients, message), self.push_hud())
+
+    async def push_hud(self):
+        if not self.hud_clients:
+            return
+        try:
+            frame = hud_frame(self)
+        except Exception as exc:    # an extra display must never fail a position post
+            print(f"[sc-nav] HUD payload failed: {exc!r}")
+            return
+        await self._send_clients(self.hud_clients, frame)
+
+    @staticmethod
+    async def _send_clients(clients: set, message: str):
+        targets = list(clients)   # copy: a tab may connect/drop mid-send
         if not targets:
             return
         oks = await asyncio.gather(*(_ws_send(ws, message) for ws in targets))
         for ws, ok in zip(targets, oks):
             if not ok:
-                self.ws_clients.discard(ws)
+                clients.discard(ws)
 
     async def broadcast(self):
         await self.push_frame(self.state_frame())
@@ -3191,6 +3213,13 @@ class SessionHub:
             {"type": "online_roster", "users": self.online_roster()})
 
     async def send_to_all_clients(self, message: dict) -> None:
+        # The two boards the HUD draws from (#53): its pages get a fresh payload
+        # of their own instead of the board.
+        huds = ([s for s in self.sessions.values() if s.hud_clients]
+                if message.get("type") in ("help", "warnings") else [])
+        await asyncio.gather(self._send_tabs(message), *(s.push_hud() for s in huds))
+
+    async def _send_tabs(self, message: dict) -> None:
         text = json.dumps(message)
         # Snapshot (session, ws) pairs, then fan out concurrently with a per-send
         # timeout: the whole broadcast is bounded by WS_SEND_TIMEOUT_S wall-clock
@@ -3765,13 +3794,13 @@ class SessionHub:
 
     def take_dataset_refresh(self) -> list["Session"] | None:
         """Call under the lock: if the dataset changed since the last flush, clear
-        the flag and return the OPEN-tab sessions that need a recompute + push.
+        the flag and return the OPEN-tab (or HUD) sessions that need a recompute + push.
         Tab-less watcher sessions are skipped — nobody's looking at their map, so
         recomputing them was pure waste. None means nothing changed."""
         if not self._dataset_dirty:
             return None
         self._dataset_dirty = False
-        return [s for s in self.sessions.values() if s.ws_clients]
+        return [s for s in self.sessions.values() if s.ws_clients or s.hud_clients]
 
     async def flush_dataset_refresh(self, sessions: list["Session"]) -> None:
         """Recompute each open-tab session and push its fresh state, then nudge
@@ -18003,12 +18032,13 @@ async def _drop_member_session(uid: str) -> None:
     if help_changed:
         await hub.broadcast_help(help_ended)
     if sess is not None:
-        for ws in list(sess.ws_clients):
-            try:
-                await ws.close(code=1008)      # policy violation
-            except Exception:
-                pass
-            sess.ws_clients.discard(ws)
+        for clients in (sess.ws_clients, sess.hud_clients):
+            for ws in list(clients):
+                try:
+                    await ws.close(code=1008)      # policy violation
+                except Exception:
+                    pass
+                clients.discard(ws)
     await hub.broadcast_online()
 
 
@@ -19451,13 +19481,23 @@ async def close_help(call_id: int, body: HelpCloseIn, user: dict = Depends(requi
     return pub
 
 
+def _ws_user(ws: WebSocket) -> dict | None:
+    """The signed-in member behind a WebSocket handshake, or None. Browsers only,
+    same origin, session loaded from the cookie. The `auth_gate` middleware is
+    HTTP-only, so revocation has to be checked here too: without it a removed
+    member's open tab simply reconnected and kept receiving the org's boards
+    until its cookie ran out."""
+    if not _ws_origin_ok(ws):
+        return None
+    user = ws.session.get("user")
+    if user and access_revoked(user["id"], ws.session.get("iat")):
+        return None
+    return user
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
-    # Browsers only; require a logged-in org member (session loaded from cookie).
-    if not _ws_origin_ok(ws):
-        await ws.close(code=1008)   # policy violation (cross-origin)
-        return
-    user = ws.session.get("user")
+    user = _ws_user(ws)
     if not user:
         await ws.close(code=1008)   # policy violation
         return
@@ -19518,6 +19558,157 @@ async def websocket_endpoint(ws: WebSocket):
             # clock (green→stale→gone), so closing a tab no longer drops them.
 
 
+# --- the overlay page (#53, docs/overlay-app.md) ----------------------------
+# `/hud` draws one versioned payload (hud.py). It arrives over `/ws/hud`, with
+# `GET /api/hud` for a host that would rather poll. Display only: nothing here
+# takes input, and the payload holds nothing the member's own tab doesn't.
+HUD_ROUTE_STOPS = 6      # how far down a run the danger check looks
+
+
+def _hud_dest(sess: Session):
+    """The entity this member is guided to: a caller they answered, else their
+    destination, under the same visibility rules `compute_state` applies."""
+    target = hub.help_target(sess)
+    if target is not None:
+        return target
+    poi = nav.pois.get(sess.destination_id)
+    if poi is not None:
+        return poi if (nav_core.poi_visible_to(poi, viewer_owner_ids(sess.user))
+                       and nav_core.poi_active(poi)) else None
+    return nav.observations.get(sess.destination_id)
+
+
+def _hud_name(entity) -> str | None:
+    """A place's name; a marked node has none of its own, only what it is."""
+    if isinstance(entity, nav_core.Observation):
+        return nav_core.OBSERVATION_CATEGORIES[entity.category]["display_name"](entity.data)
+    return entity.name if entity is not None else None
+
+
+def _hud_leg_hazards(src, dst, volumes, t) -> list:
+    """`nav_core.leg_hazards`, except that a trip on one body is the straight
+    line: nobody quantum-jumps it, and the jump geometry could run by way of a
+    marker on another moon and cry wolf."""
+    if src.container_name and (src.system, src.container_name) == (dst.system, dst.container_name):
+        a, b = (nav_core.entity_global_m(nav, e, t) for e in (src, dst))
+        if a is None or b is None:
+            return []
+        return [v["warning_id"] for v in nav_core.segment_hits(
+            a, b, [v for v in volumes if v["system"] == src.system])]
+    return nav_core.leg_hazards(nav, src, dst, volumes, t)
+
+
+def _hud_danger(sess: Session, dest) -> list[dict]:
+    """Danger warnings on the way: this leg (live position to the destination),
+    then the stops still ahead on an active run. Same hazard sizes and jump
+    geometry as the planners, so the HUD and a planned route agree."""
+    warnings = hub.active_trade_warnings()
+    if not warnings:
+        return []
+    ids = []
+    if sess.trade_run:
+        run = sess.trade_run
+        for k in range(run["active"], len(run["legs"])):
+            if run["leg_states"][k] != "bought":
+                ids.append(run["legs"][k].get("buy_poi_id"))
+            ids.append(run["legs"][k].get("sell_poi_id"))
+    elif sess.run:
+        ids = [s.get("stop_id") for s in sess.run["stops"][sess.run["active"]:]]
+    ahead = [p for p in (nav.pois.get(i) for i in ids[:HUD_ROUTE_STOPS]) if p is not None]
+    if dest is not None:
+        ahead = [dest] + [p for i, p in enumerate(ahead) if i or p.id != dest.id]
+    if not ahead:
+        return []
+    src, state = None, sess.nav_state
+    if sess.pos is not None and state:
+        src = nav_core.position_start(nav, sess.pos)
+        # Deep space: the nearest body is a guess, the sticky system isn't.
+        src.system = state.get("system") or src.system
+        src.container_name = (state.get("container") or {}).get("name")
+    volumes = _build_hazard_volumes(warnings, (), sess.t) or []
+    by_id, seen, out = {w["id"]: w for w in warnings}, set(), []
+    for k, stop in enumerate(ahead):
+        hits = ([w["id"] for w in warnings if w.get("kind") == "point"
+                 and w.get("anchor_a_poi") == stop.id]
+                if nav.pois.get(stop.id) is stop else [])   # not a node or a caller
+        if src is not None and volumes:
+            hits += _hud_leg_hazards(src, stop, volumes, sess.t)
+        for wid in hits:
+            if wid not in seen:
+                seen.add(wid)
+                out.append({**_leg_warning_view(by_id[wid]), "note": by_id[wid].get("note"),
+                            "leg": "now" if k == 0 else "later", "stop": _hud_name(stop)})
+        src = stop
+    out.sort(key=lambda w: (w["leg"] != "now", _SEVERITY_RANK.get(w["severity"], 9)))
+    return out
+
+
+def hud_payload(sess: Session) -> dict:
+    """Runs on the event loop without awaiting, so it always sees one consistent
+    moment of the session."""
+    uid, state, dest = sess.user["id"], sess.nav_state, _hud_dest(sess)
+    return hud.payload(
+        now=time.time(), state=state, fix_t=sess.t,
+        pending=None if state else _hud_name(dest),
+        run=sess.run_view(), trade_run=sess.trade_run_view(),
+        help_entries=hub.help_board() if hub.help else (), uid=uid,
+        muted=bool((members_dir.get(uid) or {}).get("help_muted")),
+        danger=_hud_danger(sess, dest))
+
+
+def hud_frame(sess: Session) -> str:
+    return json.dumps({"type": "hud", "data": hud_payload(sess)})
+
+
+@app.get("/api/hud")
+async def get_hud(user: dict = Depends(require_session)):
+    """The HUD payload as one snapshot. The live view is `/ws/hud`."""
+    async with hub.lock:
+        return hud_payload(hub.get(user))
+
+
+@app.websocket("/ws/hud")
+async def hud_socket(ws: WebSocket):
+    """Live HUD payloads for one open `/hud` page: one now, then one whenever the
+    member's state or a board the HUD draws from changes."""
+    user = _ws_user(ws)
+    if not user:
+        # Accept first: a refused handshake reaches the page as a plain network
+        # error, and it couldn't tell "sign in again" from "server restarting".
+        await ws.accept()
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    sess = hub.get(user)
+    if len(sess.hud_clients) >= WS_MAX_CLIENTS_PER_MEMBER:
+        await ws.close(code=1013)   # try again later
+        return
+    sess.hud_clients.add(ws)
+    try:
+        await ws.send_text(hud_frame(sess))
+        while True:
+            await ws.receive_text()     # keep-alive pings; content is ignored
+    except WebSocketDisconnect:
+        pass
+    finally:
+        sess.hud_clients.discard(ws)
+
+
+HUD_FILE = Path(__file__).parent / "hud.html"
+
+
+@app.get("/hud", response_class=HTMLResponse)
+async def hud_page(request: Request):
+    """The overlay page: one small file of its own, so it can't reach the main
+    app's code or boards. Public like the shell (it holds no data, and a signed-out
+    visitor needs its Sign in link); never cached, for the CSP nonce."""
+    nonce = getattr(request.state, "csp_nonce", "")
+    html = (HUD_FILE.read_text(encoding="utf-8")
+            .replace("{{HUD_VERSION}}", str(hud.HUD_VERSION))
+            .replace("<script>", f'<script nonce="{nonce}">', 1))
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
 # ---------------------------------------------------------------------------
 # Discord OAuth gate (Phase 0)
 # ---------------------------------------------------------------------------
@@ -19549,11 +19740,18 @@ def _clear_oauth_state_cookie(resp: Response) -> None:
     resp.delete_cookie(OAUTH_STATE_COOKIE, path="/auth")
 
 
+# Pages of ours that sign-in may return to instead of "/". A fixed list, never a
+# free-form URL: that would make our login an open redirect.
+_LOGIN_RETURN = {"hud": "/hud"}
+
+
 @app.get("/auth/login")
-async def auth_login(request: Request):
+async def auth_login(request: Request, to: str = ""):
     if not auth.configured():
         raise HTTPException(status_code=503, detail="Discord login is not configured")
     state = secrets.token_urlsafe(24)
+    if to in _LOGIN_RETURN:
+        state += "." + to       # rides in the state, which the cookie already protects
     resp = RedirectResponse(auth.authorize_url(state))
     _set_oauth_state_cookie(resp, state)
     return resp
@@ -19602,7 +19800,7 @@ async def auth_callback(request: Request, code: str = "", state: str = ""):
         members_dir.upsert(profile)
     except Exception as exc:                       # never block sign-in on this
         print(f"[sc-nav] member upsert failed: {exc!r}", flush=True)
-    resp = RedirectResponse("/")
+    resp = RedirectResponse(_LOGIN_RETURN.get(state.partition(".")[2], "/"))
     _clear_oauth_state_cookie(resp)
     return resp
 

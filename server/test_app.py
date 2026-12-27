@@ -1871,6 +1871,331 @@ class CallForHelpTests(unittest.TestCase):
         self.assertFalse(any(p.startswith("/api/help") for _, p in app._PUBLIC_EXACT))
 
 
+class HudTests(unittest.TestCase):
+    """#53 O1 (docs/overlay-app.md): the `/hud` payload, its socket and its page."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls._tmp.close()
+        db.init(Path(cls._tmp.name))
+        cls._who = {"id": "1", "username": "tester", "is_admin": False}
+        for dep in (app.require_session, app.require_user):
+            app.app.dependency_overrides[dep] = lambda: dict(cls._who)
+        cls._orig_session_user = app.session_user
+        app.session_user = lambda request: dict(cls._who)
+        cls.client = TestClient(app.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        app.app.dependency_overrides.clear()
+        app.session_user = cls._orig_session_user
+        Path(cls._tmp.name).unlink(missing_ok=True)
+
+    def setUp(self):
+        self._reset()
+        self.addCleanup(self._reset)
+        app._rate_hits.clear()
+        self.as_("1")
+
+    def _reset(self):
+        app.hub.help.clear()
+        app.hub.warnings.clear()
+        app.revoked_access.clear()
+        for uid in ("1", "2"):
+            app.hub.sessions.pop(uid, None)
+            app.members_dir.by_id.pop(uid, None)
+
+    def as_(self, uid):
+        self._who.update(id=uid)
+
+    def _surface(self, name, north, id_, body="Daymar"):
+        cont = next(c for c in app.nav.containers.values() if c.name == body)
+        a, r = north / cont.body_radius, cont.body_radius
+        x, y, z = cont.pos
+        poi = app.nav_core.custom_poi_from_position(
+            app.nav, (x + r * math.cos(a), y, z + r * math.sin(a)), time.time(), name, "Custom", id_)
+        app.nav.pois[poi.id] = poi
+        app.nav.touch()
+        self.addCleanup(app.nav.touch)
+        self.addCleanup(app.nav.pois.pop, poi.id, None)
+        return poi
+
+    def _at(self, body="Daymar", north=0.0, heartbeat=False):
+        cont = next(c for c in app.nav.containers.values() if c.is_body and c.name == body)
+        a, r = north / cont.body_radius, cont.body_radius + 50
+        x, y, z = cont.pos
+        self.assertEqual(self.client.post("/api/position", json={
+            "x": x + r * math.cos(a), "y": y, "z": z + r * math.sin(a),
+            "heartbeat": heartbeat}).status_code, 200)
+
+    def hud(self):
+        r = self.client.get("/api/hud")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def cookie(self, uid="1", iat=None):
+        """A real signed session cookie: a WebSocket handshake reads the cookie
+        itself, so the dependency overrides can't stand in for it."""
+        import base64
+        import itsdangerous
+        raw = base64.b64encode(json.dumps(
+            {"user": {"id": uid, "username": "t"}, "iat": iat or time.time()}).encode())
+        return {"cookie": "session=" + itsdangerous.TimestampSigner(app._SESSION_SECRET).sign(raw).decode()}
+
+    # -- payload --
+
+    def test_empty(self):
+        d = self.hud()
+        self.assertEqual({k: d[k] for k in d if k != "now"}, {
+            "v": 1, "fix_t": None, "place": None, "nav": None, "runs": [],
+            "help": [], "help_open": [], "danger": []})
+
+    def test_destination_before_the_first_fix(self):
+        poi = self._surface("Test Outpost", 20_000, 1_999_901)
+        self.client.post("/api/destination", json={"poi_id": poi.id})
+        app.hub.get(dict(self._who)).destination_id = poi.id
+        self.assertEqual(self.hud()["nav"], {"name": "Test Outpost", "waiting": True})
+        poi.private, poi.owner_id = True, 999            # someone else's, made private since
+        self.assertIsNone(self.hud()["nav"])
+
+    def test_navigation(self):
+        poi = self._surface("Test Outpost", 20_000, 1_999_901)
+        self._at()
+        app.hub.sessions["1"].destination_id = poi.id
+        self._at(north=5_000)
+        d = self.hud()
+        self.assertEqual(d["place"], {"system": "Stanton", "container": "Daymar"})
+        self.assertEqual(d["nav"]["name"], "Test Outpost")
+        self.assertAlmostEqual(d["nav"]["surface_distance_m"], 15_000, delta=200)
+        self.assertIsNotNone(d["nav"]["bearing_deg"])
+        self.assertFalse(d["nav"]["help"])
+
+    def test_a_heartbeat_does_not_make_the_fix_look_fresh(self):
+        self._at()
+        app.hub.sessions["1"].t -= 300
+        self._at(heartbeat=True)
+        d = self.hud()
+        self.assertGreater(d["now"] - d["fix_t"], 290)
+
+    def test_help_shows_details_never_a_position(self):
+        self.as_("2")
+        self._at()
+        c = self.client.post("/api/help", json={"kind": "medical", "place": "Daymar",
+                                                "details": "AA turrets", "from_fix": True}).json()
+        x = app.hub.sessions["2"].pos[0]
+        self.assertTrue(self.hud()["help"][0]["mine"])
+        self.as_("1")
+        d = self.hud()
+        self.assertEqual((d["help"][0]["details"], d["help"][0]["mine"], d["help"][0]["coming"]),
+                         ("AA turrets", False, False))
+        self.assertNotIn(str(int(x)), json.dumps(d))
+        # muted hides it, but the page can still tell it is open...
+        app.members_dir.by_id["1"] = {"discord_id": "1", "help_muted": 1}
+        d = self.hud()
+        self.assertEqual((d["help"], d["help_open"]), ([], [c["id"]]))
+        # ...and never hides one you are answering
+        self.client.post(f"/api/help/{c['id']}/respond", json={"on": True})
+        self.assertTrue(self.hud()["help"][0]["coming"])
+
+    def test_navigating_to_a_caller(self):
+        self.as_("2")
+        self._at()
+        c = self.client.post("/api/help", json={"kind": "medical", "place": "Daymar", "from_fix": True}).json()
+        self.as_("1")
+        self._at(north=20_000)
+        self.client.post(f"/api/help/{c['id']}/respond", json={"on": True})
+        self.client.post(f"/api/help/{c['id']}/navigate", json={})
+        n = self.hud()["nav"]
+        self.assertTrue(n["help"])
+        self.assertIsNotNone(n["target_t"])
+        self.assertAlmostEqual(n["surface_distance_m"], 20_000, delta=200)
+
+    # -- danger on the route --
+
+    def test_danger_on_this_leg_and_further_on(self):
+        here = self._surface("First Stop", 20_000, 1_999_901)
+        later = self._surface("Second Stop", 0, 1_999_902, body="Yela")
+        off = self._surface("Elsewhere", 0, 1_999_903, body="Arial")
+        self._at()
+        s = app.hub.sessions["1"]
+        s.trade_run = {"id": 1, "ship": "C2", "usable_scu": 64, "active": 0, "summary": {},
+                       "leg_states": ["pending"],
+                       "legs": [{"commodity": "Gold", "buy_poi_id": here.id, "sell_poi_id": later.id,
+                                 "buy_terminal": "First Stop", "sell_terminal": "Second Stop", "scu": 40}]}
+        s.destination_id = here.id
+        for sev, poi in (("sighted", here), ("deadly", later), ("deadly", off)):
+            app.hub.post_warning("9", "point", "pvp", sev, poi.id, None, "x", "note")
+        got = [(d["where"], d["leg"], d["stop"], d["severity"]) for d in self.hud()["danger"]]
+        self.assertEqual(got, [("First Stop", "now", "First Stop", "sighted"),
+                               ("Second Stop", "later", "Second Stop", "deadly")])
+        s.trade_run, s.destination_id = None, None
+        self.assertEqual(self.hud()["danger"], [])       # not going anywhere, no route to be on
+
+    def test_danger_flown_past_uses_the_known_system(self):
+        """A snare between here and there counts though neither end is warned; and in
+        deep space the start's system is the sticky one, never a guess."""
+        near = self._surface("Near", 0, 1_999_901, body="Daymar")
+        far = self._surface("Far", 0, 1_999_902, body="Wala")
+        self._at(body="Yela")
+        s = app.hub.sessions["1"]
+        s.destination_id = far.id
+        a = app.nav_core.poi_global_m(app.nav, near, s.t)
+        # The jump to a moon goes by way of its planet, so aim the first hop there.
+        planet = next(c for c in app.nav.containers.values() if c.name == "ArcCorp").pos
+        s.pos = tuple(2 * p - q for p, q in zip(a, planet))
+        app.hub.post_warning("9", "point", "pvp", "active", near.id, None, "x", "")
+        with mock.patch.object(app.nav_core, "system_at", return_value="Pyro"):
+            self.assertEqual([d["where"] for d in self.hud()["danger"]], ["Near"])
+
+    def test_a_marked_node_as_destination(self):
+        obs = mock.Mock(spec=app.nav_core.Observation, category="resource", data={"ore": "Taranite"})
+        self.assertIn("Taranite", app._hud_name(obs))
+
+    # -- current run --
+
+    def test_cargo_stop(self):
+        p = lambda i, name, scu, state, **k: {"id": i, "commodity": name, "scu": scu, "state": state, **k}
+        run = {"active": 1, "done": False, "arrived": True, "onboard_scu": 40, "usable_scu": 120,
+               "stops": [{"name": "A", "pickups": [], "dropoffs": []},
+                         {"name": "B", "system": "Stanton",
+                          "pickups": [p(1, "Gold", 8, "pending"), p(2, "Gold", 4, "pending"),
+                                      p(3, "Iron", 9, "onboard"),
+                                      p(4, "Tin", 0, "pending", group="g", group_scu=30)],
+                          "dropoffs": [p(5, "Carbon", 16, "onboard"), p(6, "Lead", 5, "delivered"),
+                                       p(7, "Zinc", 0, "onboard", group="z", group_scu=50),
+                                       p(8, "Zinc", 0, "onboard", group="z", group_scu=50)]},
+                         {"name": "C", "pickups": [], "dropoffs": []}]}
+        v = app.hud.cargo_view(run)
+        self.assertEqual((v["stop"], v["n"], v["of"], v["next"], v["arrived"]), ("B", 2, 3, "C", True))
+        self.assertEqual([(i["do"], i["name"], i["scu"], i["part"]) for i in v["items"]], [
+            ("drop", "Zinc", 50, False), ("drop", "Carbon", 16, False),
+            ("load", "Tin", 30, True), ("load", "Gold", 12, False)])
+        self.assertIsNone(app.hud.cargo_view({**run, "done": True}))
+
+    def test_trade_leg(self):
+        s = app.Session({"id": "1"})
+        s.trade_run = {"id": 1, "ship": "C2", "usable_scu": 64, "active": 0, "summary": {},
+                       "leg_states": ["pending", "pending"], "legs": [
+                           {"commodity": "Gold", "scu": 40, "buy_terminal": "A", "sell_terminal": "B",
+                            "lots": [{"commodity": "Tin", "scu": 6}, {"commodity": "Lead", "scu": 3, "added": True}]},
+                           {"commodity": "Iron", "scu": 10, "buy_terminal": "C", "sell_terminal": "D"}]}
+        v = app.hud.trade_view(s.trade_run_view())
+        self.assertEqual((v["stop"], v["next"], v["n"], v["of"]), ("A", "B", 1, 2))
+        self.assertEqual([(i["do"], i["name"], i["scu"]) for i in v["items"]], [("buy", "Gold", 40), ("buy", "Tin", 6)])
+        s.trade_run["leg_states"][0] = "bought"
+        s.trade_run["legs"][0].update(actual_buy_scu=30, extras=[
+            {"commodity": "Lead", "scu": 3}, {"commodity": "Tin", "scu": 6, "sold": True}])
+        v = app.hud.trade_view(s.trade_run_view())
+        self.assertEqual((v["stop"], v["next"]), ("B", "C"))
+        self.assertEqual([(i["do"], i["name"], i["scu"]) for i in v["items"]], [("sell", "Gold", 30), ("sell", "Lead", 3)])
+
+    # -- the live socket --
+
+    def test_socket_sends_only_hud_payloads(self):
+        with self.client.websocket_connect("/ws/hud", headers=self.cookie()) as ws:
+            self.assertEqual(ws.receive_json()["type"], "hud")
+            self.assertFalse(app.hub.online.get("1"), "an open HUD must not put a member online")
+            self._at()                                              # own state
+            m = ws.receive_json()
+            self.assertEqual((m["type"], m["data"]["place"]["container"]), ("hud", "Daymar"))
+            self.as_("2")
+            self.client.post("/api/help", json={"kind": "fuel", "place": "Yela"})     # a board it draws from
+            m = ws.receive_json()
+            self.assertEqual((m["type"], m["data"]["help"][0]["place"]), ("hud", "Yela"))
+            self.client.post("/api/lfg", json={"direction": "lfj"})                   # one it doesn't
+            self.client.post("/api/help", json={"kind": "fuel", "place": "Cellin"})
+            m = ws.receive_json()
+            self.assertEqual((m["type"], m["data"]["help"][0]["place"]), ("hud", "Cellin"))
+        self.assertFalse(app.hub.sessions["1"].hud_clients)
+
+    def test_a_broken_payload_never_fails_a_position_post(self):
+        s = app.hub.get(dict(self._who))
+        s.hud_clients.add(object())
+        with mock.patch.object(app, "hud_payload", side_effect=ValueError("boom")):
+            self._at()
+
+    def _refused(self, path, headers):
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect) as cm:
+            with self.client.websocket_connect(path, headers=headers) as ws:
+                ws.receive_json()
+        self.assertEqual(cm.exception.code, 1008)
+
+    def test_sockets_refuse_strangers_and_removed_members(self):
+        app.revoked_access["1"] = time.time()
+        old = self.cookie(iat=time.time() - 60)
+        for path in ("/ws", "/ws/hud"):
+            with self.subTest(path=path):
+                self._refused(path, {})
+                self._refused(path, {**self.cookie("2"), "origin": "https://evil.example"})
+                self._refused(path, old)
+        # signing in again after access is restored works
+        with self.client.websocket_connect("/ws/hud", headers=self.cookie(iat=time.time() + 5)) as ws:
+            self.assertEqual(ws.receive_json()["type"], "hud")
+
+    def test_off_boarding_closes_open_huds(self):
+        class _WS:
+            closed = None
+            async def close(self, code):
+                self.closed = code
+        s, ws = app.hub.get(dict(self._who)), _WS()
+        s.hud_clients.add(ws)
+        asyncio.run(app._drop_member_session("1"))
+        self.assertEqual((ws.closed, s.hud_clients), (1008, set()))
+
+    # -- the page --
+
+    def test_page_is_public_small_and_nonced(self):
+        with mock.patch.object(app, "session_user", lambda r: None):
+            r = self.client.get("/hud")
+            self.assertEqual(self.client.get("/api/hud").status_code, 401)
+        self.assertEqual((r.status_code, r.headers["cache-control"]), (200, "no-store"))
+        nonce, = re.findall(r'<script nonce="([^"]+)">', r.text)
+        self.assertEqual(len(re.findall(r"<script\b", r.text)), 1)
+        self.assertIn(f"'nonce-{nonce}'", r.headers["content-security-policy"])
+        self.assertNotIn("{{", r.text)
+        self.assertLess(len(r.content), 40_000)
+
+    def test_drawing_code_has_no_network_access(self):
+        """The overlay app will run this part on a page with none."""
+        src = app.HUD_FILE.read_text(encoding="utf-8")
+        draw, net = src[src.index("// ---------- drawing"):].split("// ---------- getting the data")
+        for word in ("fetch(", "WebSocket", "XMLHttpRequest", "EventSource", "sendBeacon"):
+            self.assertNotIn(word, draw)
+        self.assertIn("new WebSocket", net)
+
+    def test_theme_tokens_match_the_main_app(self):
+        main = (Path(app.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+        page = app.HUD_FILE.read_text(encoding="utf-8")
+        for block in (r":root \{", r'\[data-theme="light"\] \{'):
+            a, b = (dict(re.findall(r"(--[\w-]+): (#\w+)", re.search(block + r"(.*?)\n  \}", t, re.S).group(1)))
+                    for t in (page, main))
+            self.assertTrue(a)
+            for k, v in a.items():
+                self.assertEqual(b.get(k), v, k)
+
+    def test_sign_in_returns_to_the_hud_only_by_name(self):
+        def state(q):
+            with mock.patch.object(app.auth, "configured", return_value=True):
+                r = self.client.get("/auth/login" + q, follow_redirects=False)
+            return re.search(r"oauth_state=\"?([^;\"]+)", r.headers["set-cookie"]).group(1)
+
+        def lands(st):
+            with mock.patch.object(app.auth, "exchange_code", return_value="t"), \
+                    mock.patch.object(app.auth, "fetch_member_profile",
+                                      return_value=({"id": "1", "username": "t"}, None)):
+                r = self.client.get("/auth/callback", params={"code": "c", "state": st},
+                                    headers={"cookie": f"oauth_state={st}"}, follow_redirects=False)
+            return r.headers["location"]
+
+        self.assertEqual(lands(state("?to=hud")), "/hud")
+        for q in ("", "?to=https://evil.example", "?to=//evil.example"):
+            st = state(q)
+            self.assertNotIn(".", st)
+            self.assertEqual(lands(st), "/")
+
+
 class WarningBoardTests(unittest.TestCase):
     """Backlog #24 — the pirate danger board: post (point/lane), same-danger
     supersede, community confirm/refresh, close permissions, age-off prune,
@@ -2135,6 +2460,7 @@ class HelpDiscordTests(unittest.TestCase):
                     await r
                 while app._notify_tasks:
                     await asyncio.gather(*list(app._notify_tasks))
+                    await asyncio.sleep(0)      # let finished tasks take themselves off the set
         asyncio.run(_run())
 
     def post(self, c):
