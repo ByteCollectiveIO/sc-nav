@@ -3124,8 +3124,8 @@
   .ev-field { display: flex; flex-direction: column; gap: 4px; }
   .ev-field label { font-size: 11px; color: var(--dim); letter-spacing: .5px; }
   .ra-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
-  .ra-add #ra-label { flex: 1 1 200px; }
-  .ra-add #ra-id { width: 200px; }
+  .ra-add #ra-label, .ra-add #hp-label { flex: 1 1 200px; }
+  .ra-add #ra-id, .ra-add #hp-id { width: 200px; }
   .ra-row { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); }
   .ra-role { min-width: 160px; font-size: 13px; }
   .ra-chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -6020,6 +6020,22 @@
           <div id="ra-list"></div>
           <div class="muted" id="ra-status" role="status" aria-live="polite" style="font-size:12px; margin-top:6px;"></div>
         </div>
+        <div class="panel admin-grp" id="help-ping-panel">
+          <h2>CALL FOR HELP PING</h2>
+          <div class="muted" style="font-size:12px; margin-bottom:8px; max-width:80ch;">
+            The Discord role a new call for help @-mentions, for example @Rescue. Members opt in by
+            taking the role in Discord. It needs the Call for Help webhook above, and the role must
+            have <b>Allow anyone to @mention this role</b> turned on. Each member's calls ping at
+            most once every 10 minutes. With no role set, calls are posted without a ping.
+          </div>
+          <div class="ra-add">
+            <input id="hp-label" class="ti" maxlength="60" placeholder="Discord role name, e.g. Rescue" aria-label="Discord role name for calls for help">
+            <input id="hp-id" class="ti" maxlength="32" placeholder="Role ID" inputmode="numeric" aria-label="Discord role ID for calls for help">
+            <button id="hp-save">Save</button>
+          </div>
+          <div id="hp-current"></div>
+          <div class="muted" id="hp-status" role="status" aria-live="polite" style="font-size:12px; margin-top:6px;"></div>
+        </div>
       </section>
       <section class="set-sec" data-sec="announcements" aria-label="Announcements" hidden>
         <div class="settings-grp-h">Announcements <span class="muted">— what the org's Discord posts say and look like</span></div>
@@ -7447,7 +7463,7 @@
             <div class="warn-note-count muted" id="help-details-count">0 / 500</div>
           </div>
           <div class="help-hint">The whole org sees your call, your shard and everything you
-            write in it. Your exact coordinates aren't sent.</div>
+            write in it. Your exact coordinates aren't sent. <span id="help-discord"></span></div>
           <div class="warn-post-row">
             <button id="help-send" type="button" class="help-go">Send call</button>
             <span class="help-hint" id="help-send-status" role="status" aria-live="polite"></span>
@@ -8047,7 +8063,9 @@
         coordinates your watcher captures from <code>/showlocation</code>, sightings of POIs
         and resources you record, and the hauling routes, runs, and rewards you plan or log.
         A call for help stores its type, your details, and the place, system and shard you
-        send. Your organization can see it, and it's deleted 30 days after it closes.</li>
+        send. Your organization can see it, and it's deleted 30 days after it closes. If your
+        organization has set it up, the call is also posted to its Discord server, where the
+        message stays until someone deletes it.</li>
       <li><b>Organization data.</b> Which organization you belong to and your role within it.</li>
       <li><b>Technical data.</b> Basic request and connection information (such as IP address
         and timestamps) used for security and to operate the Service.</li>
@@ -11252,6 +11270,7 @@ let helpFix = null;                 // {place, system, age_s} + at
 let helpPlaceMine = false;          // the caller changed the pre-filled place
 let helpFixTimer = null;
 let helpShardAt = 0;                // when my watcher last reported my shard
+let helpDiscord = null;             // {role, wait_s} when calls also post to Discord
 let helpShard = null;               // {id, same: [names]}: mine, from GET /api/help
 const helpClosing = new Set();      // calls I ended from this tab: no notice to myself
 const HELP_DISMISS_KEY = "scHelpDismissed";
@@ -11450,9 +11469,19 @@ function renderHelpPage() {
   $("help-replace").hidden = !own;
   if (own) $("help-replace").textContent = "You already have an open call. A new one replaces it. To change the details, open your call instead.";
   renderHelpFix();
+  $("help-discord").textContent = helpDiscordText();
   $("help-shard").textContent = helpShard && helpShard.id
     ? `Shard found by your watcher. ${helpSameText()}`
     : "Shard unknown: your watcher hasn't reported one in the last 5 minutes. You can still send your call.";
+}
+// What sending does in Discord, so a caller knows whether anyone gets pinged.
+function helpDiscordText() {
+  if (!helpDiscord) return "";
+  const role = helpDiscord.role && `@${helpDiscord.role.replace(/^@/, "")}`;
+  if (!role) return "Your call is also posted to Discord.";
+  return helpDiscord.wait_s > 0
+    ? `Your call is also posted to Discord. It won't ping ${role}, because you pinged in the last 10 minutes.`
+    : `Your call is also posted to Discord and pings ${role}.`;
 }
 function renderHelpFix() {
   const el = $("help-fix");
@@ -11507,6 +11536,7 @@ async function loadHelp() {
     helpCalls = d.entries || []; helpAt = Date.now(); helpLoadFailed = false;
     helpFix = d.fix ? { ...d.fix, at: Date.now() } : null;
     helpShard = d.shard || null;
+    helpDiscord = d.discord || null;
     if (!helpPlaceMine) applyHelpFix();
   } catch { helpLoadFailed = true; }
   renderHelp();
@@ -35395,6 +35425,7 @@ const DISCORD_CATS = [
   { key: "records",     label: "Records",     desc: "a new org hauling record" },
   { key: "lfg",         label: "Group Finder", desc: "new looking-for-group posts (opt-in per post)" },
   { key: "pirates",     label: "Danger Board", desc: "new pirate danger warnings (opt-in per post)" },
+  { key: "help",        label: "Call for Help", desc: "every call for help, kept up to date until it closes" },
   { key: "survey",      label: "Surveying",   desc: "new survey zones (opt-in per zone) + belt-survey milestones" },
   { key: "ops",         label: "Ops",         desc: "a closed op's record (and reopens). Unset = posts to Events" },
   { key: "ops_session", label: "Ops · repeat runs", desc: "a repeat-runs session's receipt, reopens, and payment nudges. Unset = posts to Ops" },
@@ -35456,8 +35487,36 @@ function applyDiscordSettings(s) {
   if (document.activeElement !== $("discord-lead"))
     $("discord-lead").value = s.discord_reminder_lead_min || 30;
   if ("discord_role_aliases" in s) { roleAliases = s.discord_role_aliases || {}; renderRoleAliases(); }
+  if ("help_ping_role" in s) renderHelpPing(s.help_ping_role);
   if ("intel_clearance_roles" in s) applyIntelAccessSettings(s);
 }
+
+// The one role a call for help pings (#52).
+function renderHelpPing(role) {
+  $("hp-current").innerHTML = role
+    ? `<div class="ra-row"><span class="ra-role">Pings</span><span class="ra-chips"><span class="ra-chip">@${esc(role.label || role.id)} <code>${esc(role.id)}</code>` +
+      `<button class="ra-x" id="hp-clear" aria-label="Stop pinging @${esc(role.label || role.id)}">×</button></span></span></div>`
+    : `<p class="muted" style="font-size:12px;">No role set. Calls don't ping anyone.</p>`;
+  if (role) $("hp-clear").onclick = () => saveHelpPing("", "", "Removed.");
+}
+async function saveHelpPing(id, label, okMsg) {
+  const st = $("hp-status");
+  st.textContent = "Saving…";
+  try {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ help_ping_role: { id, label } }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { st.textContent = typeof d.detail === "string" ? d.detail : "Couldn't save."; return false; }
+    renderHelpPing(d.help_ping_role);
+    st.textContent = okMsg;
+    return true;
+  } catch { st.textContent = "Couldn't save."; return false; }
+}
+$("hp-save").onclick = async () => {
+  const id = $("hp-id").value.trim();
+  if (!id) { $("hp-status").textContent = "Paste the Discord role ID."; return; }
+  if (await saveHelpPing(id, $("hp-label").value.trim(), "Saved.")) $("hp-id").value = $("hp-label").value = "";
+};
 
 // ---- Intelligence access + review (#50 slice 2) ----
 // Two role lists (same shape as the event ping aliases) + the review gate.
@@ -35561,6 +35620,7 @@ async function postDiscordWebhooks(patch, key, workMsg) {
       body: JSON.stringify({ discord_webhooks: patch }) });
     if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || "failed"); }
     applyDiscordSettings(await r.json());   // re-render clears inputs + refreshes state
+    if ($("tpl-editor").hidden) loadNotifyTemplates();   // Send test depends on the webhook
     return true;
   } catch (e) {
     discSt(key).textContent = (e && e.message) || "failed to save — try again";
@@ -35718,7 +35778,7 @@ $("img-preview-toggle").onchange = async () => {
 // Critique pass (2026-10-06): unsaved edits are guarded, focus moves in and
 // out of the editor, errors mark their box and block Save, fields are grouped.
 const TPL_CHANNEL = { events: "Events", marketplace: "Marketplace", lfg: "Group Finder",
-  pirates: "Danger Board", goals: "Goals", ops: "Ops", ops_session: "Ops · repeat runs", ...INTEL_CHANNEL_LABEL };
+  pirates: "Danger Board", help: "Call for Help", goals: "Goals", ops: "Ops", ops_session: "Ops · repeat runs", ...INTEL_CHANNEL_LABEL };
 const TPL_SLOT_LABEL = { title: "Title", description: "Message body", footer: "Footer (small grey line)" };
 const TPL_GROUP_ORDER = ["When", "Where", "Crew", "Event", "Briefing", ""];
 let tplData = [];

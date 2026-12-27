@@ -14,9 +14,10 @@ Design rules (do not regress):
 - Light in-memory dedup so a double-submit / retry doesn't double-post.
 - ``allowed_mentions`` is locked down: never @everyone/@here, and only the
   explicit user ids + role ids the caller passes. This keeps app-generated
-  content (and any ``<@&id>`` a member types) from mass-pinging. Role ids come
-  from ONE place: the admin-configured event role aliases, on an event whose
-  organizer turned role pings on (docs/event-role-pings.md).
+  content (and any ``<@&id>`` a member types) from mass-pinging. Role ids only
+  ever come from admin settings: the event role aliases, on an event whose
+  organizer turned role pings on (docs/event-role-pings.md), and the call for
+  help role (docs/call-for-help.md).
 - The webhook URL is a credential: validate it on write (anti-SSRF — only real
   Discord webhook hosts), store it, and mask it on read.
 - Image attachments are decoration: a post Discord refuses BECAUSE of its files
@@ -44,6 +45,7 @@ import db
 # A category is "on" exactly when it has a valid webhook, so there's no separate
 # enable toggle: clearing the URL turns that category off.
 CATEGORIES = ("events", "marketplace", "goals", "records", "lfg", "pirates",
+              "help",   # calls for help (#52)
               "survey", "ops",
               # Ops repeat-runs sessions (#51): receipts, reopens, confirm
               # nudges. Unset = the `ops` channel (then `events`), so an org
@@ -406,7 +408,7 @@ async def send(category: str, text: str, *, mentions: list[str] | None = None,
     more than MENTIONS_PER_MESSAGE ids to ping must use ``send_paged``.
 
     ``roles`` is a list of Discord ROLE ids allowed to ping (write them into
-    the text with ``role_pings``). Only the event role aliases feed this.
+    the text with ``role_pings``). Only admin-set role ids may feed this.
 
     ``embed`` is an optional Discord embed object (title/description/url/color/
     fields) sent alongside the text — webhook-native, no bot needed. Mentions
@@ -508,18 +510,21 @@ async def send(category: str, text: str, *, mentions: list[str] | None = None,
 
 
 async def edit_message(category: str, message_id: str, *, embed: dict,
-                       files: list[tuple[str, bytes, str]] | None = None) -> str:
+                       files: list[tuple[str, bytes, str]] | None = None,
+                       thread_id: str | None = None) -> str:
     """Replace the embed of a message this category's webhook posted (a webhook
     may edit its own messages; no bot needed). Returns "ok", "gone" (Discord
     404: the message or webhook no longer exists, so the caller should stop
     editing it) or "error". NEVER raises. With `files`, the message's
     attachments are replaced by these (multipart), so `attachment://` images
     in the new embed resolve. A refused attachment degrades to a text-only
-    edit, as with send()."""
+    edit, as with send(). A message in a forum post needs its `thread_id`, or
+    Discord answers 404 as if it were gone."""
     url = webhook_url(category)
     if not is_valid_webhook_url(url) or not str(message_id or "").isdigit():
         return "error"
-    target = _webhook_endpoint(url, path=f"/messages/{message_id}")
+    target = _webhook_endpoint(url, path=f"/messages/{message_id}",
+                               query=f"thread_id={thread_id}" if str(thread_id or "").isdigit() else "")
     payload = {"embeds": [_cap_embed(embed)], "allowed_mentions": {"parse": []}}
     try:
         await _pace(category)

@@ -305,6 +305,30 @@ TEMPLATES: dict[str, Template] = {
               "location": Var("Extra location detail", "near the comm array", md=True),
               "poster": Var("Reported by", "Ace", md=True)},
         color=0xFFB74D, color_note="Red for a deadly report, amber otherwise."),
+    "help_posted": Template(
+        "help", "Call for help",
+        title="{icon} {caller} needs help: {kind_label}",
+        description=("{details}\n\n"
+                     "**Where** {place} · {system}\n"
+                     "**Position taken** {position_taken}\n"
+                     "**Shard** {shard} · {same_shard}\n"
+                     "**On the way** {responders}\n"
+                     "**Open until** {open_until}\n\n"
+                     "{link}"),
+        vars={"icon": Var("🚑 ⚔️ ⛽ 🧍 or ✋", "🚑"),
+              "caller": Var("Who is calling", "Ace", md=True),
+              "kind_label": Var("Medical, combat, fuel, stranded or other", "medical"),
+              "details": Var("Their details (its formatting is kept)",
+                             "Watch out for the anti-air turrets on the way to me.", md=True, fmt=True),
+              "place": Var("Where they are", "2.1 km from Shubin SAL-2, Daymar", md=True),
+              "system": Var("System", "Stanton", md=True),
+              "position_taken": Var("When that position was taken", "<t:1792726500:R>"),
+              "shard": Var("Shard, or 'unknown'", "pub_euw1b_1234_020", md=True),
+              "same_shard": Var("How many members are on it (never names)", "2 members on the same shard"),
+              "responders": Var("Who is on the way", "Nova", md=True),
+              "open_until": Var("When the call runs out", "<t:1792728300:t>"),
+              "link": Var("Link to the call", "[Open the call and tap On my way](https://example.org)")},
+        color=0xEF5350, color_note="Green once resolved, grey when it ended another way."),
     "goal_posted": Template(
         "goals", "Org goal post",
         title="{icon} {heading}: {title}",

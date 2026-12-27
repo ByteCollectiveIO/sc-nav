@@ -1,7 +1,7 @@
 # Call for help (#52)
 
-**Status:** 🔨 slice 1 (board) built 2026-12-27; slices 2 (Discord) and 3
-(navigate) are not. The idea, and building it before
+**Status:** 🔨 slices 1 (board) and 2 (Discord) built 2026-12-27; slice 3
+(navigate) is not. The idea, and building it before
 the overlay, are agreed. The four open questions were settled the same day (see
 [Settled](#settled-2026-12-27)). Anything still marked **(proposed)** is a
 default open to change.
@@ -216,7 +216,29 @@ watcher (`Game.log`), and it decides whether a responder can help right away.
 - **Responders** are tagged same or different next to their name.
 - **Members who don't share their location, or appear offline,** are never
   counted, named or tagged for others.
-- **Slice 2:** the Discord post says "2 members on the same shard", with no names.
+- **The Discord post** says "2 members on the same shard", with no names.
+
+### Slice 2 as built (2026-12-27)
+
+- **One post per call**, through the notify category `help` and the editable
+  template `help_posted`. It carries the details, place, system, shard, how many
+  members share the shard, who is on the way, when the call runs out, and a link.
+- **It is edited, never repeated.** Any change to the board queues an edit
+  (`hub.refresh_help_posts`). One worker per call (`_edit_help_post`) waits 3
+  seconds, compares the post with what is true now, and stops when they match.
+  So a burst costs one edit, and an old edit can't land on top of a newer one.
+- **Closing** puts how it ended in front of the title: green for resolved, grey
+  otherwise.
+- **A failed edit** is retried three times. A post deleted in Discord is left
+  alone. A forum channel works: the edit names the thread it is in.
+- **The ping** is one role, set under Settings › Discord (`help_ping_role`). A
+  ping counts against the 10 minutes only if the message went out. The times are
+  kept in memory, so a restart clears them.
+- **The form says what will happen**: whether the call goes to Discord, which
+  role it pings, or that it won't ping this time.
+- **Leaving the org or deleting your account** while your call is open takes your
+  name, place, shard and details off the post. Posts of calls that had already
+  closed stay as they are.
 
 ### Slice 1 as built
 

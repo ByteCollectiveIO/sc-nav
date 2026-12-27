@@ -21,7 +21,7 @@ tracks, and each feature works fully on the site and in Discord before the
 overlay shows it. #52 first, then overlay O1 and O2. #54 and #55 slot in
 whenever their logs arrive. #56 comes last, because it needs the overlay app.
 
-### 52. Call for help 🔨 SLICE 1 BUILT (2026-12-27), Discord next
+### 52. Call for help 🔨 SLICES 1–2 BUILT (2026-12-27), navigate next
 A member sends a call (type, details in their own words, place from their last
 fix), the org gets a Discord message and a landing page for it, and a responder
 taps **On my way** and can navigate to the caller. No telemetry. Exact coordinates go to responders only. Three
