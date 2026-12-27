@@ -16,6 +16,63 @@ historical design prose that used to live here is preserved verbatim in
 
 ## Now / next
 
+**Order for #52–#56 (2026-12-27).** Features and the overlay are separate
+tracks, and each feature works fully on the site and in Discord before the
+overlay shows it. #52 first, then overlay O1 and O2. #54 and #55 slot in
+whenever their logs arrive. #56 comes last, because it needs the overlay app.
+
+### 52. Call for help 📐 DESIGN (2026-12-27)
+A member sends a call (type, details in their own words, place from their last
+fix), the org gets a Discord message and a landing page for it, and a responder
+taps **On my way** and can navigate to the caller. No telemetry. Exact coordinates go to responders only. Three
+slices: board, Discord, navigate. Design: [call-for-help.md](call-for-help.md).
+
+### 53. Overlay app 📐 DESIGN (2026-12-27)
+Replace the light and heavy overlays with web widgets, in stages: **O1** a
+`/hud` page for any browser, **O2** a throwaway Electron prototype with a
+go/no-go decision, **O3** the app with the watcher bundled inside, **O4**
+position estimates (#56). Until O3 proves itself, the current overlays get bug
+fixes only. Sets the direction over #40.1 and #40.2. Design:
+[overlay-app.md](overlay-app.md).
+
+### 54. Blueprints tick themselves ⏳ NEEDS A LOG (2026-12-27)
+Members tick their blueprint library by hand, so org readiness, unlock goals
+and "who can craft this" are only as good as that upkeep. The watcher would read
+the unlock notification from `Game.log` and add it.
+
+- **Blocked on:** a `Game.log` from a session where a blueprint was earned. None
+  of our captures has the line. Two other apps match `Received Blueprint:
+  <name>`, which we haven't seen ourselves.
+- **Names, not keys:** the log gives a display name, so match it to the feed
+  exactly and list what doesn't match. Never guess: a wrong tick could complete
+  an unlock goal.
+- **Language:** SC Overlay found the line is written in the game's language, and
+  that language packs change the names. English only at first, and say so.
+- **Old logs:** reading `logbackups` once would fill in past unlocks. Skip logs
+  from a different signed-in handle, and don't re-add a blueprint the member
+  removed.
+- **Build:** one narrow write-only watcher route, through the same code as
+  `POST /api/me/blueprints` so unlock goals still complete and announce.
+
+### 55. Last known death ⏳ NEEDS A LOG (2026-12-27)
+Pin where the member died, so they can go back for their gear. Private to them.
+
+- **Known:** in our one ship-crash capture, `<FatalCollision>` carries
+  coordinates. They look like the `/showlocation` frame, but that's unconfirmed.
+  There was no `<Actor Death>` line.
+- **Blocked on:** a log with an on-foot death, and a ship crash with a
+  `/showlocation` taken close by to check the coordinates against.
+- If a death has no coordinates, show the last fix and its age, labelled as
+  that and not as the place of death.
+- May *offer* to send a call for help (#52). Never sends one by itself.
+
+### 56. Position estimates between fixes 📐 LAST STAGE OF #53 (2026-12-27)
+Our marker only moves when a new `/showlocation` arrives. Moving the last fix
+along by the player's own speed, heading and vertical speed would make guidance
+feel live. Those come from the game's telemetry, which has no coordinates and
+**must stay on the player's PC**, so this can't pass through our server and
+waits for the overlay app. See [overlay-app.md](overlay-app.md), stage O4.
+
 ### 51. Server clock check 📝 NOTED (2026-12-05) — after the Nyx I testing
 A capture is stamped with the SERVER's clock when the fix arrives
 (`post_position`: `now = time.time()`; the watcher's `client_time` is sent and
@@ -884,6 +941,7 @@ opportunistically; none is urgent.
 - **3D box bin-packing (#12/#21)** — scalar "usable SCU" is good enough.
 - **Watcher packaging (.exe)** — stay a Python script until adoption feedback
   says otherwise; PyInstaller + code-signing (~$200/yr) is the plan if revisited.
+  Now tied to #53: stage O3 would bundle the watcher inside the overlay app.
 - **Monetization / CIG permission inquiry** —
   [`monetization-and-deployment.md`](monetization-and-deployment.md); draft the
   CIG ask only if a paid hosting tier becomes real. Non-commercial rule stands.
