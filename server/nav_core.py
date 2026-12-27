@@ -1034,12 +1034,16 @@ def compute_state(
     viewer_owner_ids=frozenset(),
     pinned_ids=frozenset(),
     surface_zones=(),
+    target: Poi | None = None,
 ) -> dict:
     """Full navigation state for one position sample. `viewer_owner_ids` are the
     PlayerIDs the viewer owns, used to hide other members' private POIs.
     `pinned_ids` are observation ids this viewer bookmarked — always surfaced in
     their own list regardless of distance rank. `surface_zones` are the org's
-    named areas (#37.1); the one under the fix scopes the resource forecast."""
+    named areas (#37.1); the one under the fix scopes the resource forecast.
+    `target` is a ready-made destination that wins over `destination_id`: a
+    call for help (#52), which must never sit in nav.pois where lists, search
+    and the planners would find it. The caller checks who may see it."""
     container = detect_container(nav, pos_m)
 
     lat = lon = None
@@ -1166,6 +1170,8 @@ def compute_state(
         dest_entity = None
     if dest_entity is None:
         dest_entity = nav.observations.get(destination_id)
+    if target is not None:
+        dest_entity = target
     if dest_entity is not None:
         # Same body only if both name AND system match — names can repeat
         # across the multi-system dataset (matches _in_scope's guard).

@@ -1,7 +1,6 @@
 # Call for help (#52)
 
-**Status:** 🔨 slices 1 (board) and 2 (Discord) built 2026-12-27; slice 3
-(navigate) is not. The idea, and building it before
+**Status:** ✅ all three slices built 2026-12-27; not yet tried in game. The idea, and building it before
 the overlay, are agreed. The four open questions were settled the same day (see
 [Settled](#settled-2026-12-27)). Anything still marked **(proposed)** is a
 default open to change.
@@ -88,8 +87,8 @@ for responders too.
 
 **Except when the caller has clearly left.** Someone who dies and takes a fix at
 the hospital would drag their responders there. If the new fix is in a different
-system, on a different body or on a different shard, the call keeps its old
-position and asks the caller: "Move your call here?"
+system, on a different body, on a different shard or more than 100 km away, the
+call keeps its old position and asks the caller: "Move your call here?"
 
 ## Getting noticed
 
@@ -218,6 +217,27 @@ watcher (`Game.log`), and it decides whether a responder can help right away.
   counted, named or tagged for others.
 - **The Discord post** says "2 members on the same shard", with no names.
 
+### Slice 3 as built (2026-12-27)
+
+- **The rescue lies on top of the member's own destination.** `Session.help_target_id`
+  is separate from `destination_id`, so a cargo stop or a picked place comes back
+  when the call ends or the member clears it. Meanwhile the run never counts as
+  "arrived". Choosing another destination ends the rescue guidance.
+- **One way out for the position.** `SessionHub.help_target` is the only reader
+  that turns `call["position"]` into a destination. It re-checks on every build
+  that the call is open and the member is on their way. Closing deletes the
+  position from memory and from the database.
+- **Everyone else sees `has_position`**, true or false, and nothing more.
+- **Over 100 km also asks** (`HELP_FOLLOW_M`), added to the settled list: dying on
+  Hurston and waking up in Lorville is the same body.
+- **A picked POI is the position.** A typed place has none, until the caller's
+  next fix in the same system. The caller's own words for the place are kept.
+- **Heartbeats can't place a call.** After a server restart the first thing we
+  hear is a heartbeat, and nobody knows when that position was taken
+  (`Session.fix_real`). On a turning body it would be the wrong spot.
+- **The in-game overlay needs no change:** it shows the caller as the target,
+  because the target comes back with every position it posts.
+
 ### Slice 2 as built (2026-12-27)
 
 - **One post per call**, through the notify category `help` and the editable
@@ -242,10 +262,6 @@ watcher (`Game.log`), and it decides whether a responder can help right away.
 
 ### Slice 1 as built
 
-- **No position is stored yet.** A call carries the place in words, filled in
-  from the last fix, and the fix's age. Following the caller to a new fix, and
-  "Move your call here?", come with the position in slice 3, so the composer
-  says only that exact coordinates aren't sent.
 - **The filled-in place skips the caller's private POIs**, or a call would name
   one to the whole org.
 - **The button is one header pill**, `#help-link`: "Help" in the navigator and
@@ -271,7 +287,7 @@ watcher (`Game.log`), and it decides whether a responder can help right away.
 1. **Types:** fuel and stranded are separate, so there are five.
 2. **Lifetime:** 30 minutes, not 15.
 3. **Moving:** a new fix updates an open call, unless the caller has changed
-   system, body or shard. Then we ask.
+   system, body or shard, or is over 100 km away. Then we ask.
 4. **Mute:** members can mute the site banner.
 5. **Reach:** every call gets a Discord message and a landing page.
 6. **Details:** the caller's free text goes to Discord with the call.

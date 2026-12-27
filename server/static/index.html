@@ -7463,7 +7463,8 @@
             <div class="warn-note-count muted" id="help-details-count">0 / 500</div>
           </div>
           <div class="help-hint">The whole org sees your call, your shard and everything you
-            write in it. Your exact coordinates aren't sent. <span id="help-discord"></span></div>
+            write in it. Only members on their way to you get your exact position. It follows each new
+            <code>/showlocation</code> until the call closes. <span id="help-discord"></span></div>
           <div class="warn-post-row">
             <button id="help-send" type="button" class="help-go">Send call</button>
             <span class="help-hint" id="help-send-status" role="status" aria-live="polite"></span>
@@ -8063,7 +8064,9 @@
         coordinates your watcher captures from <code>/showlocation</code>, sightings of POIs
         and resources you record, and the hauling routes, runs, and rewards you plan or log.
         A call for help stores its type, your details, and the place, system and shard you
-        send. Your organization can see it, and it's deleted 30 days after it closes. If your
+        send. Your organization can see it, and it's deleted 30 days after it closes. While the
+        call is open it also holds your exact position, which only members on their way to you
+        get. That is deleted when the call closes. If your
         organization has set it up, the call is also posted to its Discord server, where the
         message stays until someone deletes it.</li>
       <li><b>Organization data.</b> Which organization you belong to and your role within it.</li>
@@ -8460,7 +8463,8 @@ function fmtBearing(deg) { return deg == null ? "—" : `${deg.toFixed(1)}<small
 
 const KIND_MARK = { resource: '<span class="node-dot" title="resource">◆</span> ',
                     wildlife: '<span class="fauna-dot" title="wildlife">❀</span> ',
-                    harvestable: '<span class="harvest-dot" title="harvestable">■</span> ' };
+                    harvestable: '<span class="harvest-dot" title="harvestable">■</span> ',
+                    help: '🆘 ' };
 function entLabel(e) {
   const mark = KIND_MARK[e.kind] || (e.custom ? '<span class="custom-star" title="custom POI">★</span> ' : "");
   return mark + esc(e.name);
@@ -8902,7 +8906,10 @@ function render(state) {
     $("dest-name").innerHTML = entLabel(d);
     const extra = d.kind === "resource" ? `${esc(d.ore)}${oreValueChip(d.ore)} · ${nodeGrade(d)} · ${esc(d.quality)}`
       : d.kind === "harvestable" ? esc(d.name) + oreValueChip(d.name, "harvestable")
-      : d.kind === "wildlife" ? esc(d.name) : esc(d.type);
+      : d.kind === "wildlife" ? esc(d.name)
+      : d.kind === "help" ? `<a href="#/help/${d.help_id}">call for help</a>, position from ` +
+          new Date(d.fix_t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : esc(d.type);
     $("dest-meta").innerHTML = `${esc(d.container)} · ${extra}` +
       (d.nearest_qt ? ` · jump to ${qtLabel(d)}` : "") +
       (d.same_container ? "" : " · different container — use quantum travel");
@@ -10064,6 +10071,18 @@ function drawMap() {
   const curCont = lastState.container && lastState.container.name;
   drawEntities(pinnedObs().filter(o => o.container === curCont && o.latitude != null));
 
+  // the caller I'm flying to: not in any list, so it's drawn from the destination
+  const hd = lastState.destination;
+  const helpXY = hd && hd.kind === "help" && hd.same_container && hd.latitude != null ? toXY(hd.latitude, hd.longitude) : null;
+  if (helpXY) {
+    const [x, y] = helpXY, r = 5 * ms;
+    ctx.strokeStyle = "#ef5350"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke();
+    ctx.strokeStyle = SEL_GOLD; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, 9 * ms, 0, 7); ctx.stroke();
+    ctx.font = labelFont; ctx.fillStyle = "#ef9a9a"; ctx.fillText(hd.name, x + Math.round(12 * ms), y + labelDY);
+  }
+
   // teammates on this same body (north-up, like everything else)
   if (layers.teammates) {
     ctx.font = labelFont;
@@ -10084,6 +10103,10 @@ function drawMap() {
       }
       const [x, y] = toXY(m.lat, m.lon);
       if (x < -20 || x > w + 20 || y < -20 || y > h + 20) { ctx.globalAlpha = 1; continue; }
+      // The caller I'm flying to is usually a teammate on the same spot: one
+      // marker there, not two on top of each other.
+      const hc = helpXY && helpCalls.find(c => c.id === hd.help_id);
+      if (hc && hc.caller_id === m.discord_id && Math.hypot(x - helpXY[0], y - helpXY[1]) < 14 * ms) { ctx.globalAlpha = 1; continue; }
       ctx.globalAlpha = stale ? 0.4 : 1;
       if (m.heading != null && !stale) {   // short heading tick, same convention as the player
         ctx.save(); ctx.translate(x, y); ctx.rotate(m.heading * DEG);
@@ -11252,7 +11275,8 @@ async function loadWarnings() {
 // ---------- call for help (#52) ----------
 // The server pushes the whole board as `help` ({entries, ended}); GET /api/help
 // adds where my last fix puts me. Nothing here has coordinates: the board goes
-// to every tab. One render path (renderHelp) draws header link, banner and page.
+// to every tab, and a caller's exact position reaches only their responders, as
+// the destination in their own nav state. One render path (renderHelp) draws header link, banner and page.
 const HELP_KIND = { medical: "🚑 Medical", combat: "⚔ Combat", fuel: "⛽ Fuel",
   stranded: "🧍 Stranded", other: "✋ Other" };
 const HELP_ENDED = { resolved: "resolved", cancelled: "cancelled", expired: "ran out of time",
@@ -11270,6 +11294,9 @@ let helpFix = null;                 // {place, system, age_s} + at
 let helpPlaceMine = false;          // the caller changed the pre-filled place
 let helpFixTimer = null;
 let helpShardAt = 0;                // when my watcher last reported my shard
+let helpTarget = null;              // the call I set as my destination
+let helpMove = null;                // {id, place, why, t}: my latest fix didn't move my call, so ask
+let helpMoveNo = 0;                 // …and the fix I said "Not now" to
 let helpDiscord = null;             // {role, wait_s} when calls also post to Discord
 let helpShard = null;               // {id, same: [names]}: mine, from GET /api/help
 const helpClosing = new Set();      // calls I ended from this tab: no notice to myself
@@ -11327,6 +11354,7 @@ function onHelpFrame(msg) {
       ? `<b>Your call for help has ended.</b> ${c.close_reason === "expired"
           ? "It ran out of time. Send a new one if you still need help." : `It was ${esc(HELP_ENDED[c.close_reason] || "closed")}.`}`
       : `<b>${esc(c.caller)}'s call has ended:</b> ${esc(HELP_ENDED[c.close_reason] || "closed")}.` +
+        (helpTarget === c.id ? " They're no longer your destination." : "") +
         (next ? ` <a href="#/help/${next.id}">See the new call</a>` : "") });
   }
   const fresh = helpSeen ? helpCalls.filter(c => !helpSeen.has(c.id) && !helpMine(c)) : [];
@@ -11365,6 +11393,17 @@ function helpAskText(c) {
   return c.can_extend ? `Still need help? Your call ends in ${min} min.`
     : `Your call ends in ${min} min. It has reached the two-hour limit, so send a new one if you still need help.`;
 }
+// My latest fix is somewhere my call didn't follow me to (hospital, other shard).
+function helpMoveHtml(c) {
+  if (!helpMove || helpMove.id !== c.id || helpMove.t === helpMoveNo) return "";
+  return `<div class="help-ask">${esc(helpMove.why)} Move your call to where you are (${esc(helpMove.place)})?</div>` +
+    `<div class="help-actions">${helpBtn("move", c, "Move my call", "help-go")}${helpBtn("stay", c, "Leave it")}</div>`;
+}
+function helpNavBtn(c) {
+  if (!helpComing(c) || !c.has_position) return "";
+  return helpTarget === c.id ? (location.hash === "#/nav" ? "" : `<a class="help-open" href="#/nav">Your destination: open navigator</a>`)
+    : helpBtn("nav", c, "Set as destination", "help-go");
+}
 function helpActions(c, where) {
   const err = helpErrs[c.id] ? `<span class="help-err" role="alert">${esc(helpErrs[c.id])}</span>` : "";
   const open = where === "one" ? "" : `<a class="help-open" href="#/help/${c.id}">Details</a>`;
@@ -11375,7 +11414,7 @@ function helpActions(c, where) {
       helpBtn("resolved", c, "Resolved") + (where === "banner" ? "" : helpBtn("cancelled", c, "Cancel call")) + open + err + `</div>`;
   }
   const admin = currentMe && currentMe.is_admin && where !== "banner" ? helpBtn("resolved", c, "Close call", "danger-btn") : "";
-  return `<div class="help-actions">` + (helpComing(c) ? helpBtn("off", c, "I'm not coming") : helpBtn("on", c, "On my way", "help-go")) +
+  return `<div class="help-actions">` + helpNavBtn(c) + (helpComing(c) ? helpBtn("off", c, "I'm not coming") : helpBtn("on", c, "On my way", "help-go")) +
     open + admin + (where === "banner" && !helpComing(c)
       ? `<button type="button" class="motd-dismiss" data-help-act="dismiss" data-id="${c.id}" aria-label="Dismiss this call">✕</button>` : "") +
     err + `</div>`;
@@ -11387,7 +11426,7 @@ function helpRow(c) {
       : `<b>${esc(c.caller)} needs help</b> · ${HELP_KIND[c.kind] || esc(c.kind)} · ${esc(helpWhere(c))}${helpMyTag(c)}`) +
     (!mine && c.details ? `<div class="help-row-details">${esc(c.details)}</div>` : "") +
     `<div class="help-row-sub">${helpWho(c)}${mine && helpLeft(c) <= HELP_ASK_S ? ` <span class="help-ask">${helpAskText(c)}</span>` : ""}</div>` +
-    `</div>${helpActions(c, "banner")}</div>`;
+    (mine ? helpMoveHtml(c) : "") + `</div>${helpActions(c, "banner")}</div>`;
 }
 function helpCard(c, one = false) {
   const mine = helpMine(c), ended = c.closed;
@@ -11407,9 +11446,15 @@ function helpCard(c, one = false) {
   } else if (one) {
     if (mine && helpLeft(c) <= HELP_ASK_S) html += `<div class="help-ask">${helpAskText(c)}</div>`;
     html += helpActions(c, "one");
+    if (mine) html += helpMoveHtml(c);
   }
   html += `<div class="help-where">${esc(helpWhere(c))}${helpMyTag(c)}</div>` + (meta.length ? `<div class="help-meta">${meta.join(" · ")}</div>` : "");
   if (c.details && !(one && mine && !ended)) html += `<p class="help-details">${esc(c.details)}</p>`;
+  if (one && !ended && !c.has_position && (mine || helpComing(c)))
+    html += `<div class="help-meta">${mine ? "Members on their way can't set you as their destination yet. Run /showlocation in game to add your position."
+      : "The caller hasn't shared an exact position yet, so you can't set them as your destination."}</div>`;
+  if (one && !ended && helpTarget === c.id && !lastState)
+    html += `<div class="help-meta">Run /showlocation in game to see how far away they are.</div>`;
   if (one && helpMyMatch(c) === "different")
     html += `<div class="help-meta">You're on another shard, so you won't find them there yet. Party up with them first.</div>`;
   if (!ended) html += `<div class="help-who">${helpWho(c)}</div>`;
@@ -11490,7 +11535,8 @@ function renderHelpFix() {
   const when = age < 60 ? "just now" : `${fmtSince(age)} ago`;
   if (helpPlaceMine) {
     el.className = "help-hint";
-    helpSetHtml(el, `<button type="button" data-help-act="usefix" data-id="0">Use my last position</button> ${esc(helpFix.place)}, ${when}`);
+    helpSetHtml(el, `<button type="button" data-help-act="usefix" data-id="0">Use my last position</button> ${esc(helpFix.place)}, ${when}` +
+      ($("help-place").dataset.poiId ? "" : `<div>With a typed place, nobody can navigate to you until your next /showlocation.</div>`));
     return;
   }
   el.className = "help-hint" + (age > 600 ? " warn" : "");
@@ -11603,11 +11649,18 @@ document.addEventListener("click", async (e) => {
     try { localStorage.setItem(HELP_DISMISS_KEY, JSON.stringify([...helpDismissed(), id].slice(-50))); } catch {}
     renderHelp(); return;
   }
+  if (act === "stay") { helpMoveNo = helpMove ? helpMove.t : 0; renderHelp(); return; }
+  const had = act === "nav" && lastState && lastState.destination;
+  if (had && had.kind !== "help" && !await confirmDialog(
+    `Your destination is ${had.name}. It comes back when the call ends or you clear it.`,
+    { title: "Fly to the caller instead?", confirmLabel: "Set as destination", cancelLabel: "Keep mine", safe: true })) return;
   if (act === "cancelled" && !await confirmDialog("Anyone on their way will be told it's off.",
     { title: "Cancel your call?", confirmLabel: "Cancel call", cancelLabel: "Keep it open", danger: true })) return;
   b.setAttribute("aria-disabled", "true");
   if (act === "on" || act === "off") await helpPost(id, "/respond", { on: act === "on" });
   else if (act === "extend") await helpPost(id, "/extend");
+  else if (act === "nav") await helpPost(id, "/navigate");
+  else if (act === "move") await helpPost(id, "/move");
   else if (act === "resolved" || act === "cancelled") {
     helpClosing.add(id);
     if (!await helpPost(id, "/close", { reason: act })) helpClosing.delete(id);
@@ -11631,6 +11684,7 @@ function connect() {
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "state") { if (msg.data) render(msg.data); helpShardAt = msg.shard_age_s == null ? 0 : Date.now() - msg.shard_age_s * 1000;
+      helpTarget = (msg.help && msg.help.target) || null; helpMove = (msg.help && msg.help.move) || null;
       renderCapture(msg.capture); resolveHaloSurveyArm(msg.capture); renderSetupConn(); helpFixSoon();
       if (helpCalls.length) renderHelp();   // my shard may have changed: same / different
       if (!$("halo-view").hidden) { refreshHaloAfterSoon(); haloFieldNudge(msg.data); } }   // live post-drop verdict (#31) + FIELD nudge dot (#38)

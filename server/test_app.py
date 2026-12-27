@@ -1648,10 +1648,210 @@ class CallForHelpTests(unittest.TestCase):
         frame = app.hub.help_frame(ended=list(app.hub.help.values()))
         self.assertEqual(set(frame["entries"][0]), {
             "id", "caller_id", "caller", "kind", "details", "place", "poi_id", "system",
-            "shard", "fix_age_s", "responders", "same_shard", "age_s", "expires_s", "can_extend",
+            "has_position", "shard", "fix_age_s", "responders", "same_shard", "age_s", "expires_s", "can_extend",
             "closed", "close_reason", "closed_age_s"})
         x = app.hub.sessions["1"].pos[0]
         self.assertNotIn(str(int(x)), json.dumps(frame))
+
+    # -- slice 3: the exact position --
+
+    def _at(self, body="Daymar", north=0.0, shard="eu-9", heartbeat=False):
+        """A fix `north` meters along the surface from a fixed spot on a body."""
+        cont = next(c for c in app.nav.containers.values() if c.is_body and c.name == body)
+        a, r = north / cont.body_radius, cont.body_radius + 50
+        x, y, z = cont.pos
+        r = self.client.post("/api/position", json={
+            "x": x + r * math.cos(a), "y": y, "z": z + r * math.sin(a),
+            "shard": shard, "heartbeat": heartbeat})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["nav"]
+
+    def _poi(self):
+        """A place on Daymar (the fixtures have none on a surface)."""
+        cont = next(c for c in app.nav.containers.values() if c.name == "Daymar")
+        x, y, z = cont.pos
+        poi = app.nav_core.custom_poi_from_position(
+            app.nav, (x, y + cont.body_radius, z), time.time(), "Test Outpost", "Custom", 1_999_999)
+        app.nav.pois[poi.id] = poi
+        app.nav.touch()
+        self.addCleanup(app.nav.touch)
+        self.addCleanup(app.nav.pois.pop, poi.id, None)
+        return poi
+
+    def _rescue(self, **kw):
+        """Member 1 calls from Daymar, member 2 is flying to them."""
+        self._at()
+        c = self.send(from_fix=True, **kw)
+        self.as_("2")
+        self._at(north=20_000)
+        self.post(c, "respond", on=True)
+        r = self.post(c, "navigate")
+        self.assertEqual(r.status_code, 200, r.text)
+        return c
+
+    def _dest(self, uid):
+        return (app.hub.sessions[uid].nav_state or {}).get("destination")
+
+    def _pos(self, c):
+        return db.help_get(c["id"])["position"]
+
+    def test_responder_flies_to_the_caller(self):
+        c = self._rescue()
+        d = self._dest("2")
+        self.assertEqual((d["kind"], d["id"], d["help_id"]), ("help", None, c["id"]))
+        self.assertAlmostEqual(d["surface_distance_m"], 20_000, delta=300)
+        nav = self._at(north=10_000)                 # the overlay follows without knowing about calls
+        self.assertAlmostEqual(nav["destination"]["surface_distance_m"], 10_000, delta=300)
+        self.assertNotIn(c["id"], app.nav.pois)
+
+    def test_only_responders_can_navigate(self):
+        self._at()
+        c = self.send(from_fix=True)
+        self.assertEqual(self.post(c, "navigate").status_code, 403)      # the caller
+        self.as_("2")
+        self._at(north=5_000)
+        self.assertEqual(self.post(c, "navigate").status_code, 403)
+        app.hub.sessions["2"].help_target_id = c["id"]                   # however it got set
+        app.hub.sessions["2"].recompute()
+        self.assertIsNone(self._dest("2"))
+
+    def test_withdrawing_or_closing_takes_the_position_away(self):
+        c = self._rescue()
+        self.post(c, "respond", on=False)
+        self.assertIsNone(self._dest("2"))
+        self.assertIsNone(app.hub.sessions["2"].help_target_id)
+        self.post(c, "respond", on=True)
+        self.post(c, "navigate")
+        self.assertIsNotNone(self._dest("2"))
+        self.as_("1")
+        self.post(c, "close", reason="resolved")
+        self.assertIsNone(self._dest("2"))
+        self.assertIsNone(self._pos(c))
+
+    def test_own_destination_comes_back(self):
+        poi = self._poi()
+        self.as_("2")
+        self._at(north=20_000)
+        self.client.post("/api/destination", json={"poi_id": poi.id})
+        self.as_("1")
+        c = self._rescue()
+        self.assertEqual(self._dest("2")["kind"], "help")
+        self.client.delete("/api/destination")
+        self.assertEqual(self._dest("2")["id"], poi.id)
+        self.post(c, "navigate")
+        self.client.post("/api/destination", json={"poi_id": poi.id})   # choosing one replaces the call
+        self.assertIsNone(app.hub.sessions["2"].help_target_id)
+        self.client.delete("/api/destination")
+        self.assertIsNone(self._dest("2"))
+
+    def test_reaching_the_caller_is_not_arriving_with_the_cargo(self):
+        self._rescue()
+        self._at(north=100)
+        self.assertLess(self._dest("2")["surface_distance_m"], app.ARRIVAL_SURFACE_M)
+        self.assertFalse(app.hub.sessions["2"]._arrived_at_active())
+
+    def test_call_follows_the_caller_and_so_do_responders(self):
+        c = self._rescue()
+        self.as_("1")
+        self._at(north=5_000)
+        self.assertAlmostEqual(self._dest("2")["surface_distance_m"], 15_000, delta=300)
+        self.assertIsNone(app.hub.help_move_offer(app.hub.sessions["1"]))
+        self.assertEqual(db.help_get(c["id"])["fix_t"], app.hub.sessions["1"].t)
+
+    def test_heartbeats_neither_move_nor_refresh_the_call(self):
+        c = self._rescue()
+        before = self._pos(c)
+        self.as_("1")
+        self._at(heartbeat=True)
+        self._at(north=3_000, heartbeat=True)
+        self.assertEqual(self._pos(c), before)
+
+    def test_a_caller_who_clearly_left_is_asked_first(self):
+        for where, why in (({"body": "Hurston"}, "Hurston"), ({"shard": "eu-2", "north": 50}, "shard"),
+                           ({"north": 150_000}, "km")):
+            with self.subTest(where):
+                self.setUp()
+                c = self._rescue()
+                before = self._pos(c)
+                self.as_("1")
+                self._at(**where)
+                self.assertEqual(self._pos(c), before)
+                offer = app.hub.help_move_offer(app.hub.sessions["1"])
+                self.assertEqual(offer["id"], c["id"])
+                self.assertIn(why, offer["why"])
+                self.assertIsNone(app.hub.help_move_offer(app.hub.sessions["2"]))
+                self.as_("2")
+                self.assertEqual(self.post(c, "move").status_code, 403)
+                self.as_("1")
+                moved = self.post(c, "move").json()
+                self.assertEqual(moved["place"], offer["place"])
+                self.assertNotEqual(self._pos(c), before)
+                self.assertIsNone(app.hub.help_move_offer(app.hub.sessions["1"]))
+                self.assertEqual(self._dest("2")["container"], where.get("body", "Daymar"))
+
+    def test_typed_place_has_no_position_until_the_next_fix(self):
+        self._at()
+        c = self.send(place="the cave", system="Stanton")
+        self.assertFalse(c["has_position"])
+        self.as_("2")
+        self.post(c, "respond", on=True)
+        self.assertEqual(self.post(c, "navigate").status_code, 409)
+        self.as_("1")
+        self._at(north=200)
+        got = self.client.get(f"/api/help/{c['id']}").json()
+        self.assertEqual((got["has_position"], got["place"]), (True, "the cave"))   # their words stay
+
+    def test_picked_poi_is_the_position(self):
+        poi = self._poi()
+        c = self.send(place=poi.name, poi_id=poi.id)
+        self.assertTrue(c["has_position"])
+        self.assertEqual(self._pos(c)["local_km"], list(poi.local_km))
+
+    def test_position_stays_put_while_the_body_turns(self):
+        c = self._rescue()
+        poi = app.hub.help_target(app.hub.sessions["2"])
+        p, cont = self._pos(c), next(x for x in app.nav.containers.values() if x.name == "Daymar")
+        for later in (0, 600, 3600):
+            g = app.nav_core.poi_global_m(app.nav, poi, p["t"] + later)
+            lat, lon, _ = app.nav_core.latlon_from_local(
+                app.nav_core.global_to_local_km(cont, g, p["t"] + later))
+            self.assertAlmostEqual(lat, p["latitude"], places=6)
+            self.assertAlmostEqual(lon, p["longitude"], places=6)
+
+    def test_a_position_first_heard_in_a_heartbeat_is_not_used(self):
+        self._at(heartbeat=True)                     # we restarted: when was this taken?
+        self.assertIsNone(self.client.get("/api/help").json()["fix"])
+        self.assertFalse(self.send(from_fix=True)["has_position"])
+
+    def test_off_loop_refresh_never_brings_a_closed_call_back(self):
+        c = self._rescue()
+        sess = app.hub.sessions["2"]
+        build = sess._build_state
+
+        def _late():
+            ns = build()
+            app.hub.close_help(c["id"], "resolved")      # ends while the thread is building
+            return ns
+        sess._build_state = _late
+        self.addCleanup(sess.__dict__.pop, "_build_state", None)
+
+        async def _run():
+            app.hub.lock = asyncio.Lock()
+            await app.hub.flush_dataset_refresh([sess])
+        self.addCleanup(setattr, app.hub, "lock", app.hub.lock)
+        asyncio.run(_run())
+        self.assertIsNone(self._dest("2"))
+
+    def test_position_reaches_responders_only(self):
+        c = self._rescue()
+        p = self._pos(c)
+        secret = [f"{p['latitude']:.4f}"[:6], f"{abs(p['longitude']):.4f}", str(p["local_km"][0])[:8]]
+        app.hub.sessions["3"] = app.Session({"id": "3", "username": "three"})
+        for blob in (json.dumps(app.hub.help_frame()), app.hub.sessions["3"].state_frame(),
+                     json.dumps(app._help_embed(app.hub.help[c["id"]]))):
+            self.assertNotIn(secret[1], blob)
+            self.assertNotIn(secret[2], blob)
+        self.assertIn(str(p["longitude"])[:8], app.hub.sessions["2"].state_frame())
 
     def test_mute_is_saved(self):
         self.assertEqual(self.client.put("/api/me", json={"help_muted": True}).status_code, 200)

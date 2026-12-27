@@ -2574,6 +2574,7 @@ HELP_ASK_S = 300.0          # "Still need help?" shows this long before the end
 HELP_MAX_S = 7200.0
 HELP_KEEP_S = 30 * 86400.0  # a closed call's link keeps working this long
 HELP_SHARD_FRESH_S = 300.0  # the watcher re-sends every 60 s; older = not in game any more
+HELP_FOLLOW_M = 100_000.0   # a new fix further off than this asks before moving the call
 _HELP_DETAILS_MAX = 500
 _HELP_PLACE_MAX = 160
 _HELP_NEAR_M = 100_000.0        # name the nearest POI within this on/near a body
@@ -2617,6 +2618,10 @@ class Session:
         self.user = user           # {"id","display_name","is_admin"}
         self.pos = None
         self.t = None
+        # False when the coordinates first reached us in a heartbeat (we had
+        # restarted): `t` is then when we heard, not when they were taken, and
+        # on a turning body that is the wrong place. Calls for help need better.
+        self.fix_real = False
         # Last container-confirmed system. Deep space is ambiguous from raw
         # coordinates (every system centers on its own (0,0,0) in one shared
         # numeric space), but you can't change systems without transiting a
@@ -2629,6 +2634,11 @@ class Session:
         self.prev_pos = None
         self.prev_t = None
         self.destination_id = None
+        # A call for help this member is flying to (#52). Lies ON TOP of
+        # destination_id, which comes back when the call ends. What it resolves
+        # to is re-checked on every build: see SessionHub.help_target.
+        self.help_target_id = None
+        self.help_target_shown = None    # help_target_key the last state was built for
         self.run = None            # active cargo-planner run blob (or None)
         self.trade_run = None      # active trade-route run blob (or None)
         # Latest unconsumed log-detected transaction matching the active trade
@@ -2735,14 +2745,18 @@ class Session:
         session fields are single-shot on immutable values (pos/t tuples), so
         a concurrent position post can't tear the build — at worst the result
         is stale, which adopt-time revalidation discards."""
+        target = hub.help_target(self)
         ns = nav_core.compute_state(
             nav, self.pos, self.t,
-            destination_id=self.destination_id,
+            destination_id=self.destination_id, target=target,
             prev_pos=self.prev_pos, prev_t=self.prev_t,
             viewer_owner_ids=viewer_owner_ids(self.user),
             pinned_ids=self.pinned_ids,
             surface_zones=surface_zones_for_fix(),
         )
+        if target is not None:
+            # Not a POI: no id, so nothing can look it up, ring it or save it.
+            ns["destination"].update(kind="help", id=None, help_id=target.id, fix_t=target.created)
         # The client's own shard rides on the state so it can flag which
         # observations / teammates share its server.
         ns["shard"] = self.shard
@@ -2760,7 +2774,9 @@ class Session:
         is still the previous frame)."""
         ns = self.nav_state if ns is None else ns
         dest = ns.get("destination") if ns else None
-        if not dest:
+        # A call for help covers the run's own stop: reaching the caller is not
+        # arriving with the cargo.
+        if not dest or dest.get("kind") == "help":
             return False
         surf = dest.get("surface_distance_m")
         if surf is not None:
@@ -2918,7 +2934,8 @@ class Session:
         posts (the same discipline the presence broadcaster uses)."""
         return json.dumps(
             {"type": "state", "data": self.nav_state, "capture": self.capture_status(),
-             "shard_age_s": self.shard_age()}
+             "shard_age_s": self.shard_age(),
+             "help": {"target": self.help_target_id, "move": hub.help_move_offer(self)}}
         )
 
     async def push_frame(self, message: str):
@@ -3463,12 +3480,14 @@ class SessionHub:
     def _end_help(self, call: dict, reason: str) -> dict:
         self.help.pop(call["id"], None)
         call["closed"], call["close_reason"] = time.time(), reason
+        call["position"] = None          # nobody needs it any more
         db.help_update(call)
         return call
 
     def post_help(self, caller: str, kind: str, details: str, place: str,
                   poi_id: int | None, system: str | None, shard: str | None,
-                  fix_t: float | None) -> tuple[dict, list[dict]]:
+                  fix_t: float | None, position: dict | None = None,
+                  place_auto: bool = False) -> tuple[dict, list[dict]]:
         """Send a call; the member's open one, if any, is replaced."""
         ended = [self._end_help(c, "replaced") for c in list(self.help.values())
                  if c["caller"] == caller]
@@ -3477,7 +3496,8 @@ class SessionHub:
                 "poi_id": poi_id, "system": system, "shard": shard, "fix_t": fix_t,
                 "responders": [], "restarted": [], "created": now,
                 "expires": now + HELP_LIFE_S, "closed": None, "close_reason": None,
-                "discord_msg": None, "discord_thread": None}
+                "discord_msg": None, "discord_thread": None,
+                "position": position, "place_auto": place_auto}
         call["id"] = db.help_insert(call)
         self.help[call["id"]] = call
         db.help_purge(now - HELP_KEEP_S)
@@ -3534,6 +3554,102 @@ class SessionHub:
                 c["shard"] = sess.shard
                 db.help_update(c)
 
+    # -- the caller's exact position: responders only, and only while it's open --
+
+    def _own_help(self, uid: str) -> dict | None:
+        return next((c for c in self.help.values() if c["caller"] == uid), None)
+
+    def follow_help_fix(self, sess: Session) -> bool:
+        """The caller took a new fix: their call moves with them, unless they have
+        clearly left (woke up in a hospital). Then help_move_offer asks. True if
+        the call changed. Call after recompute(), with a real fix only."""
+        c = self._own_help(sess.user["id"])
+        if c is None:
+            return False
+        new = _help_position(sess)
+        if new is None or self._left_help(c, new):
+            return False
+        self.move_help(c, sess, new, rename=c["place_auto"])
+        return True
+
+    @staticmethod
+    def _left_help(c: dict, new: dict) -> str | None:
+        """Why this position is too far from the call's to be the same trouble, in
+        words for the caller. None = still there."""
+        old = c["position"]
+        if (old or c)["system"] and new["system"] != (old or c)["system"]:
+            return f"You're now in {new['system']}."
+        if old is None:
+            return None
+        if new["container"] != old["container"]:
+            return f"You're now {'at ' + new['container'] if new['container'] else 'in open space'}."
+        if new["shard"] and old["shard"] and new["shard"] != old["shard"]:
+            return "You're now on another shard."
+        here, there = ((p["local_km"] and [v * 1000.0 for v in p["local_km"]]) or p["global_m"]
+                       for p in (new, old))
+        d = nav_core.dist3(here, there)
+        return f"You're now {d / 1000.0:,.0f} km from your call." if d > HELP_FOLLOW_M else None
+
+    def move_help(self, c: dict, sess: Session, position: dict, *, rename: bool) -> None:
+        """Put the call at this position. `rename` also rewrites the place in words;
+        off when those are the caller's own."""
+        c["position"], c["fix_t"], c["system"] = position, position["t"], position["system"]
+        fix = _help_fix(sess) if rename else None
+        if fix:
+            c["place"], c["poi_id"], c["place_auto"] = fix["place"], None, True
+        db.help_update(c)
+
+    def help_move_offer(self, sess: Session) -> dict | None:
+        """For the caller alone: their latest fix is newer than their call's
+        position but didn't move it, so ask them."""
+        c = self._own_help(sess.user["id"])
+        fix = _help_fix(sess) if c else None
+        if fix is None or sess.t <= max(c["created"], (c["position"] or {}).get("t") or 0):
+            return None
+        why = self._left_help(c, _help_position(sess))
+        return {"id": c["id"], "place": fix["place"], "why": why, "t": sess.t} if why else None
+
+    def help_target_key(self, sess: Session) -> tuple | None:
+        """Which call, at which fix, this member is flying to. None unless it's
+        open, has a position, and they are on their way to it."""
+        c = self.help.get(sess.help_target_id) if sess.help_target_id else None
+        if c is None or sess.user["id"] not in c["responders"] or not c["position"]:
+            return None
+        return c["id"], c["position"]["t"]
+
+    def help_target(self, sess: Session) -> "nav_core.Poi | None":
+        """The caller's position as a destination. The only way out of
+        call["position"], so the rule about who sees it lives in one place."""
+        key = self.help_target_key(sess)
+        c = self.help.get(key[0]) if key else None
+        p = c and c["position"]
+        if not p:
+            return None
+        poi = nav_core.Poi(
+            id=c["id"], name=f"{_resolve_member_name(c['caller'], None)} ({c['kind']})",
+            system=p["system"], container_name=p["container"], type="Call for help",
+            local_km=tuple(p["local_km"]) if p["local_km"] else None,
+            global_m=tuple(p["global_m"]) if p["global_m"] else None,
+            latitude=p["latitude"], longitude=p["longitude"], height_m=p["height_m"],
+            qt_marker=False, created=p["t"])
+        poi.nearest_qt, poi.nearest_qt_dist_m = nav_core.nearest_qt_marker(nav, poi, p["t"])
+        return poi
+
+    def sync_help_targets(self) -> list[tuple[Session, str]]:
+        """Rebuild the state of every member whose call moved, ended or is no
+        longer theirs to fly to. Call under the lock; push the frames after."""
+        out = []
+        for s in self.sessions.values():
+            key = self.help_target_key(s)
+            if key == s.help_target_shown and (key or not s.help_target_id):
+                continue
+            if key is None:
+                s.help_target_id = None
+            s.help_target_shown = key
+            s.recompute()
+            out.append((s, s.state_frame()))
+        return out
+
     def _shard_shown(self, uid: str) -> str | None:
         """A member's live shard, if others may see it: not when they turned off
         location sharing or appear offline."""
@@ -3574,6 +3690,7 @@ class SessionHub:
         now = time.time()
         return {
             "id": c["id"], "caller_id": c["caller"],
+            "has_position": bool(c["position"]),      # that there is one, never what it is
             "caller": _resolve_member_name(c["caller"], None),
             "kind": c["kind"], "details": c["details"], "place": c["place"],
             "poi_id": c["poi_id"], "system": c["system"], "shard": c["shard"],
@@ -3608,7 +3725,11 @@ class SessionHub:
 
     async def broadcast_help(self, ended=()) -> None:
         self.refresh_help_posts(ended)
+        async with self.lock:
+            pushes = self.sync_help_targets()
         await self.send_to_all_clients(self.help_frame(ended))
+        for sess, frame in pushes:
+            await sess.push_frame(frame)
 
     def active_trade_warnings(self) -> list[dict]:
         """Snapshot of the live danger board as internal records, for the trade
@@ -3665,13 +3786,14 @@ class SessionHub:
         snapshot → solve → revalidate pattern as trade replan). Frames fan out
         after the lock is released."""
         async with self.lock:
-            snaps = [(s, s.pos, s.t) for s in sessions if s.pos is not None]
+            snaps = [(s, s.pos, s.t, self.help_target_key(s))
+                     for s in sessions if s.pos is not None]
 
         def _build_batch():
             out = []
-            for s, pos, t in snaps:
+            for s, pos, t, help_key in snaps:
                 try:
-                    out.append((s, pos, t, s._build_state()))
+                    out.append((s, pos, t, help_key, s._build_state()))
                 except Exception as exc:
                     print(f"[sc-nav] dataset refresh recompute failed: {exc}")
             return out
@@ -3679,10 +3801,13 @@ class SessionHub:
         built = await asyncio.to_thread(_build_batch) if snaps else []
         pushes = []
         async with self.lock:
-            for s, pos, t, ns in built:
+            for s, pos, t, help_key, ns in built:
                 if s.pos is not pos or s.t != t:
                     continue    # a position post beat us — theirs is fresher
-                s.adopt_state(ns)
+                if self.help_target_key(s) != help_key:
+                    s.recompute()   # the call ended or moved: never show the old spot
+                else:
+                    s.adopt_state(ns)
                 pushes.append((s, s.state_frame()))
         for s, frame in pushes:
             await s.push_frame(frame)
@@ -3766,7 +3891,7 @@ async def presence_broadcaster():
             # the ~1 Hz loop while holding hub.lock (that would freeze every
             # lock-taking endpoint). The frames are point-in-time; sending them a
             # moment later is fine (all board frames are full-state and idempotent).
-            frames = []
+            frames, help_pushes = [], []
             refresh = None
             async with hub.lock:
                 now = time.time()
@@ -3804,12 +3929,15 @@ async def presence_broadcaster():
                 if help_ended or help_moved:
                     frames.append(hub.help_frame(help_ended))
                     hub.refresh_help_posts(help_ended)
+                    help_pushes = hub.sync_help_targets()
                 # Coalesced shared-dataset refresh (see mark_dataset_dirty): pick up
                 # the OPEN-tab sessions to recompute, but do the CPU + WS work below,
                 # off the lock.
                 refresh = hub.take_dataset_refresh()
             for frame in frames:
                 await hub.send_to_all_clients(frame)
+            for sess, frame in help_pushes:
+                await sess.push_frame(frame)
             if refresh is not None:
                 # A capture/delete/refresh happened: recompute each open tab so its
                 # NEARBY/destination reflect the change and nudge every tab to
@@ -4237,7 +4365,9 @@ async def post_position(body: PositionIn, user: dict = Depends(require_user)):
         # that don't flag their heartbeats. A genuine fix on a rotating body
         # never repeats exactly (the body turns under you), and in space the
         # stamp doesn't move the result.
-        if sess.pos is None or new_pos != sess.pos:
+        moved = sess.pos is None or new_pos != sess.pos
+        if moved:
+            sess.fix_real = not body.heartbeat
             if sess.pos is not None:
                 sess.prev_pos, sess.prev_t = sess.pos, sess.t
             sess.pos, sess.t = new_pos, now
@@ -4267,6 +4397,7 @@ async def post_position(body: PositionIn, user: dict = Depends(require_user)):
             captured = True
 
         sess.recompute()
+        help_moved = moved and sess.fix_real and hub.follow_help_fix(sess)
         sess.record_crumb()
         hub.touch_presence(sess)        # queue a teammate-map upsert (or remove)
         if captured:
@@ -4289,6 +4420,8 @@ async def post_position(body: PositionIn, user: dict = Depends(require_user)):
         summary = nav_summary(sess.nav_state)
     if frame is not None:
         await sess.push_frame(frame)
+    if help_moved:
+        await hub.broadcast_help()
     out = {"ok": True, "nav": summary}
     if handle_status is not None:
         # The watcher logs this (once, on change) so a refused binding is visible
@@ -4641,6 +4774,7 @@ async def set_destination(body: DestinationIn, user: dict = Depends(require_sess
     async with hub.lock:
         sess = hub.get(user)
         sess.destination_id = body.poi_id
+        sess.help_target_id = sess.help_target_shown = None
         sess.recompute()
         # Frame under the lock, send after — never hold hub.lock across a WS
         # send timeout (the post_position discipline).
@@ -4658,7 +4792,10 @@ async def set_destination(body: DestinationIn, user: dict = Depends(require_sess
 async def clear_destination(user: dict = Depends(require_session)):
     async with hub.lock:
         sess = hub.get(user)
-        sess.destination_id = None
+        if sess.help_target_id:      # their own destination, if any, comes back
+            sess.help_target_id = sess.help_target_shown = None
+        else:
+            sess.destination_id = None
         sess.recompute()
         frame = sess.state_frame()
     if frame is not None:
@@ -19096,13 +19233,35 @@ class HelpCloseIn(BaseModel):
     reason: Literal["resolved", "cancelled"]
 
 
+def _help_position(sess: Session) -> dict | None:
+    """The member's last fix the way captures store one: in the body's own
+    turning frame, at the time it was TAKEN. Raw system coordinates would slide
+    off the caller within seconds."""
+    if sess.pos is None or not sess.fix_real:
+        return None
+    system, cname, local, gm, lat, lon, height = nav_core._frame_at(
+        nav, sess.pos, sess.t, sess.system)
+    return {"system": system, "container": cname, "local_km": local and list(local),
+            "global_m": gm and list(gm), "latitude": lat, "longitude": lon,
+            "height_m": height, "t": sess.t, "shard": sess.live_shard()}
+
+
+def _help_poi_position(poi, sess: Session) -> dict:
+    """A picked POI as a call's position."""
+    return {"system": poi.system, "container": poi.container_name,
+            "local_km": poi.local_km and list(poi.local_km),
+            "global_m": poi.global_m and list(poi.global_m),
+            "latitude": poi.latitude, "longitude": poi.longitude,
+            "height_m": poi.height_m, "t": time.time(), "shard": sess.live_shard()}
+
+
 def _help_fix(sess: Session) -> dict | None:
     """Where the member's last fix puts them, in words, to pre-fill the composer.
     The caller sees and can edit it before anyone else does. Their own PRIVATE
     POIs are skipped all the same: a name nobody else knows helps no responder,
     and it would be sent to the whole org."""
     ns = sess.nav_state
-    if not ns or sess.t is None:
+    if not ns or sess.t is None or not sess.fix_real:
         return None
     cont = ns.get("container")
     reach = _HELP_NEAR_M if cont else _HELP_NEAR_SPACE_M
@@ -19188,12 +19347,15 @@ async def create_help(body: HelpIn, user: dict = Depends(require_session)):
         if poi is not None and getattr(poi, "private", False):
             poi = None
         sess = hub.get(user)
+        from_fix = body.from_fix and poi is None and sess.fix_real
         call, ended = hub.post_help(
             user["id"], body.kind, body.details.strip(), place,
             poi.id if poi else None,
             (poi.system if poi else None) or (body.system or "").strip() or None,
             sess.live_shard(),
-            sess.t if body.from_fix and poi is None else None)
+            sess.t if from_fix else None,
+            _help_poi_position(poi, sess) if poi else _help_position(sess) if from_fix else None,
+            from_fix)
         pub = hub._public_help(call)
     _notify_bg(_notify_help_posted(call))    # before the edits the broadcast queues
     await hub.broadcast_help(ended)
@@ -19224,6 +19386,42 @@ async def respond_help(call_id: int, body: HelpRespondIn, user: dict = Depends(r
         if call["caller"] == user["id"]:
             raise HTTPException(status_code=400, detail="That's your own call.")
         pub = hub._public_help(hub.respond_help(call_id, user["id"], body.on))
+    await hub.broadcast_help()
+    return pub
+
+
+@app.post("/api/help/{call_id}/navigate")
+async def navigate_help(call_id: int, user: dict = Depends(require_session)):
+    """Fly to the caller. Responders only. DELETE /api/destination undoes it."""
+    rate_limit("help", user["id"])
+    async with hub.lock:
+        call = hub.help.get(call_id)
+        if call is None:
+            raise HTTPException(status_code=404, detail="That call has ended.")
+        if user["id"] not in call["responders"]:
+            raise HTTPException(status_code=403, detail="Tap On my way first.")
+        if not call["position"]:
+            raise HTTPException(status_code=409, detail="The caller hasn't shared a position yet.")
+        sess = hub.get(user)
+        sess.help_target_id, sess.help_target_shown = call_id, None
+        pushes = hub.sync_help_targets()
+    for s, frame in pushes:
+        await s.push_frame(frame)
+    return {"ok": True}
+
+
+@app.post("/api/help/{call_id}/move")
+async def move_help(call_id: int, user: dict = Depends(require_session)):
+    """Move the caller's own call to their latest fix."""
+    rate_limit("help", user["id"])
+    async with hub.lock:
+        call, sess = _own_help_call(call_id, user), hub.get(user)
+        position = _help_position(sess)
+        if position is None:
+            raise HTTPException(status_code=409, detail="No position yet. Run /showlocation in game first.")
+        hub.move_help(call, sess, position, rename=True)
+        pub, frame = hub._public_help(call), sess.state_frame()
+    await sess.push_frame(frame)
     await hub.broadcast_help()
     return pub
 
@@ -19277,16 +19475,7 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         # Send this member's current state immediately so the UI isn't blank
         # until their next /showlocation.
-        await ws.send_text(
-            json.dumps(
-                {
-                    "type": "state",
-                    "data": sess.nav_state,
-                    "capture": sess.capture_status(),
-                    "shard_age_s": sess.shard_age(),
-                }
-            )
-        )
+        await ws.send_text(sess.state_frame())
         # Initial teammate snapshot so the new tab's map/roster start populated
         # (later changes arrive as throttled presence deltas). The who's-online
         # roster ships alongside so the new tab can render #/online immediately.
