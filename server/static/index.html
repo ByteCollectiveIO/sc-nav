@@ -10073,8 +10073,9 @@ function drawMap() {
 
   // the caller I'm flying to: not in any list, so it's drawn from the destination
   const hd = lastState.destination;
-  if (hd && hd.kind === "help" && hd.same_container && hd.latitude != null) {
-    const [x, y] = toXY(hd.latitude, hd.longitude), r = 5 * ms;
+  const helpXY = hd && hd.kind === "help" && hd.same_container && hd.latitude != null ? toXY(hd.latitude, hd.longitude) : null;
+  if (helpXY) {
+    const [x, y] = helpXY, r = 5 * ms;
     ctx.strokeStyle = "#ef5350"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke();
     ctx.strokeStyle = SEL_GOLD; ctx.lineWidth = 1.5;
@@ -10102,6 +10103,10 @@ function drawMap() {
       }
       const [x, y] = toXY(m.lat, m.lon);
       if (x < -20 || x > w + 20 || y < -20 || y > h + 20) { ctx.globalAlpha = 1; continue; }
+      // The caller I'm flying to is usually a teammate on the same spot: one
+      // marker there, not two on top of each other.
+      const hc = helpXY && helpCalls.find(c => c.id === hd.help_id);
+      if (hc && hc.caller_id === m.discord_id && Math.hypot(x - helpXY[0], y - helpXY[1]) < 14 * ms) { ctx.globalAlpha = 1; continue; }
       ctx.globalAlpha = stale ? 0.4 : 1;
       if (m.heading != null && !stale) {   // short heading tick, same convention as the player
         ctx.save(); ctx.translate(x, y); ctx.rotate(m.heading * DEG);
