@@ -3476,7 +3476,8 @@ class SessionHub:
         call = {"caller": caller, "kind": kind, "details": details, "place": place,
                 "poi_id": poi_id, "system": system, "shard": shard, "fix_t": fix_t,
                 "responders": [], "restarted": [], "created": now,
-                "expires": now + HELP_LIFE_S, "closed": None, "close_reason": None}
+                "expires": now + HELP_LIFE_S, "closed": None, "close_reason": None,
+                "discord_msg": None, "discord_thread": None}
         call["id"] = db.help_insert(call)
         self.help[call["id"]] = call
         db.help_purge(now - HELP_KEEP_S)
@@ -3590,6 +3591,11 @@ class SessionHub:
             "closed_age_s": max(0.0, now - c["closed"]) if c["closed"] else None,
         }
 
+    def refresh_help_posts(self, ended=()) -> None:
+        """Something on the board changed: bring the calls' Discord posts in line."""
+        for c in [*self.help.values(), *ended]:
+            _queue_help_post_edit(c)
+
     def help_board(self) -> list[dict]:
         return [self._public_help(c) for c in
                 sorted(self.help.values(), key=lambda c: c["created"], reverse=True)]
@@ -3601,6 +3607,7 @@ class SessionHub:
                 "ended": [self._public_help(c) for c in ended]}
 
     async def broadcast_help(self, ended=()) -> None:
+        self.refresh_help_posts(ended)
         await self.send_to_all_clients(self.help_frame(ended))
 
     def active_trade_warnings(self) -> list[dict]:
@@ -3796,6 +3803,7 @@ async def presence_broadcaster():
                     frames.append({"type": "warnings", "entries": hub.warnings_board()})
                 if help_ended or help_moved:
                     frames.append(hub.help_frame(help_ended))
+                    hub.refresh_help_posts(help_ended)
                 # Coalesced shared-dataset refresh (see mark_dataset_dirty): pick up
                 # the OPEN-tab sessions to recompute, but do the CPU + WS work below,
                 # off the lock.
@@ -9700,6 +9708,117 @@ async def _notify_warning_posted(pub: dict) -> None:
         "location": loc if loc and loc != where else "",
         "poster": pub["poster"],
     }, url=_app_url("#/pirates"), color=color)), dedup_key=f"warning-posted:{pub['id']}")
+
+
+# ---- call for help posts (#52 slice 2, docs/call-for-help.md) ----
+# One post per call, kept current by edits until the call closes. It never
+# carries coordinates: it is built from the same words the org's board shows.
+_HELP_PING_ROLE_KEY = "help_ping_role"
+HELP_PING_S = 600.0             # one role ping per member per this long
+_HELP_EDIT_DELAY_S = 3.0        # gathers a burst of changes into one edit
+_HELP_POST_KIND = {"medical": ("🚑", "medical"), "combat": ("⚔️", "combat"), "fuel": ("⛽", "fuel"),
+                   "stranded": ("🧍", "stranded"), "other": ("✋", "other")}
+_HELP_POST_ENDED = {"resolved": "✅ Resolved", "cancelled": "Cancelled", "expired": "⌛ Expired",
+                    "replaced": "Replaced by a newer call"}
+_help_ping_at: dict[str, float] = {}      # member → monotonic time of their last ping
+_help_post_shows: dict[int, dict] = {}    # call id → the embed its post shows now
+_help_edit_pending: set[int] = set()
+
+
+def help_ping_role() -> dict | None:
+    """The one Discord role a call pings ({id, label}), or None."""
+    rows = intel_role_list(_HELP_PING_ROLE_KEY)
+    return rows[0] if rows else None
+
+
+def _help_ping_wait(uid: str) -> float:
+    """Seconds until this member's calls may ping again (0 = now)."""
+    last = _help_ping_at.get(uid)
+    return 0.0 if last is None else max(0.0, last + HELP_PING_S - time.monotonic())
+
+
+def _help_embed(call: dict) -> dict:
+    icon, kind = _HELP_POST_KIND.get(call["kind"], _HELP_POST_KIND["other"])
+    is_open = call["closed"] is None
+    # Off-boarded, or they deleted their account: nothing of theirs stays.
+    gone = call["close_reason"] == "removed"
+    ts = lambda t, style: f"<t:{int(t)}:{style}>"
+    names = [_resolve_member_name(u, None) for u in call["responders"]]
+    n = len(hub.same_shard(call["shard"], call["caller"])) if is_open else 0
+    url = _app_url(f"#/help/{call['id']}")
+    e = _announcement("help_posted", {
+        "icon": icon, "kind_label": kind,
+        "caller": "A member" if gone else _resolve_member_name(call["caller"], None),
+        "details": "" if gone else call["details"],
+        "place": "" if gone else call["place"], "system": "" if gone else call["system"],
+        "position_taken": ts(call["fix_t"], "R") if is_open and call["fix_t"] else "",
+        "shard": "" if gone else call["shard"] or ("unknown" if is_open else ""),
+        "same_shard": f"{n} member{'' if n == 1 else 's'} on the same shard" if n else "",
+        "responders": "" if not is_open else "nobody yet" if not names else
+                      ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else ""),
+        "open_until": ts(call["expires"], "t") if is_open else "",
+        "link": f"[Open the call and tap On my way]({url})" if is_open and url else "",
+    }, url=url, color=_EMBED_BAD)
+    if not is_open:
+        e["title"] = f"{_HELP_POST_ENDED.get(call['close_reason'], 'Call ended')} · {e.get('title', '')}"
+        e["color"] = _EMBED_GOOD if call["close_reason"] == "resolved" else _EMBED_MUTE
+    return e
+
+
+async def _notify_help_posted(call: dict) -> None:
+    """Post a new call. Takes the hub's own record, not a copy: the call can
+    change, or end, while Discord is still answering."""
+    if not notify.is_configured("help"):
+        return
+    role, uid = help_ping_role(), call["caller"]
+    roles = [role["id"]] if role and not _help_ping_wait(uid) else []
+    if roles:
+        _help_ping_at[uid] = time.monotonic()
+    embed = _help_embed(call)
+    sent = await notify.send("help", notify.role_pings(roles), roles=roles, info=True,
+                             **_announce(embed))
+    if not sent:
+        if roles:
+            _help_ping_at.pop(uid, None)     # nobody was pinged
+        return
+    if isinstance(sent, dict) and sent.get("message_id"):
+        call["discord_msg"], call["discord_thread"] = sent["message_id"], sent.get("thread_id")
+        db.help_update(call)
+        _help_post_shows[call["id"]] = embed
+        _queue_help_post_edit(call)          # whatever changed in the meantime
+
+
+def _queue_help_post_edit(call: dict) -> None:
+    if call.get("discord_msg") and call["id"] not in _help_edit_pending:
+        _help_edit_pending.add(call["id"])
+        _notify_bg(_edit_help_post(call))
+
+
+async def _edit_help_post(call: dict) -> None:
+    """Bring a call's post up to date, until it shows what is true now. One of
+    these at a time per call, so an older edit can't land on top of a newer one."""
+    cid, misses = call["id"], 0
+    try:
+        while call.get("discord_msg") and notify.is_configured("help"):
+            await asyncio.sleep(_HELP_EDIT_DELAY_S * (1 + 9 * misses))
+            embed = _help_embed(call)
+            if embed == _help_post_shows.get(cid):
+                break
+            result = await notify.edit_message("help", call["discord_msg"],
+                                               thread_id=call.get("discord_thread"), **_announce(embed))
+            if result == "ok":
+                _help_post_shows[cid], misses = embed, 0
+            elif result == "gone":           # deleted in Discord: stop editing it
+                call["discord_msg"] = None
+                db.help_update(call)
+            else:
+                misses += 1
+                if misses > 3:
+                    break
+    finally:
+        _help_edit_pending.discard(cid)
+        if call["closed"] is not None:
+            _help_post_shows.pop(cid, None)
 
 
 def _warning_announce_ok(poster_id: str) -> bool:
@@ -17929,6 +18048,7 @@ async def get_settings(user: dict = Depends(require_session)):
         "calendar_feed_enabled": calendar_feed_enabled(),   # members may subscribe
         "calendar_feed_count": db.count_calendar_feeds(),
         "discord_role_aliases": role_aliases(),       # event role → Discord role ids
+        "help_ping_role": help_ping_role(),           # the role a call for help pings (#52)
         **intel_settings(),                           # Intelligence access + review (#50)
         "op_default_rules": org_default_op_rules(),   # ops payout defaults (§4.1)
         "ops_confirm_nudge": ops_confirm_nudge(),   # #51 §4.7 opt-in
@@ -17984,6 +18104,7 @@ class SettingsIn(BaseModel):
     ops_confirm_nudge: bool | None = None
     # Event role → Discord roles it @-pings ({} clears). Validated in the handler.
     discord_role_aliases: dict[str, list[RoleAliasIn]] | None = Field(default=None, max_length=40)
+    help_ping_role: RoleAliasIn | None = None      # calls for help (#52); a blank id clears it
     # Intelligence (#50 slice 2): RESTRICTED clearance + reviewer role lists, the
     # review gate and the kinds it covers.
     intel_clearance_roles: list[RoleAliasIn] | None = Field(default=None, max_length=_INTEL_ROLES_MAX * 2)
@@ -18088,6 +18209,9 @@ async def update_settings(body: SettingsIn, admin: dict = Depends(require_admin)
             # were out in the world (maybe the reason it was switched off).
             n = await asyncio.to_thread(db.delete_all_calendar_feeds)
             print(f"[sc-nav] calendar feeds disabled; {n} member link(s) deleted")
+    if body.help_ping_role is not None:
+        rows = _clean_role_list([body.help_ping_role]) if body.help_ping_role.id.strip() else []
+        db.set_setting(_HELP_PING_ROLE_KEY, json.dumps(rows))
     if body.discord_role_aliases is not None:
         db.set_setting(_ROLE_ALIAS_KEY, json.dumps(_clean_role_aliases(body.discord_role_aliases)))
     for key in _INTEL_ROLE_KEYS:
@@ -18164,6 +18288,7 @@ async def update_settings(body: SettingsIn, admin: dict = Depends(require_admin)
             "calendar_feed_enabled": calendar_feed_enabled(),
             "calendar_feed_count": db.count_calendar_feeds(),
             "discord_role_aliases": role_aliases(),
+            "help_ping_role": help_ping_role(),
             **intel_settings(),
             "op_default_rules": org_default_op_rules(),
             "ops_confirm_nudge": ops_confirm_nudge(),   # #51 §4.7 opt-in
@@ -19012,6 +19137,15 @@ def _help_shard(sess: Session) -> dict:
                                         for u in hub.same_shard(shard, uid)), key=str.lower)}
 
 
+def _help_discord(uid: str) -> dict | None:
+    """What sending a call does in Discord, for the line under the form."""
+    if not notify.is_configured("help"):
+        return None
+    role = help_ping_role()
+    return {"role": (role["label"] or "the help role") if role else None,
+            "wait_s": _help_ping_wait(uid)}
+
+
 def _own_help_call(call_id: int, user: dict, *, admin_ok: bool = False) -> dict:
     """The open call, or 404/403. Call under the lock."""
     call = hub.help.get(call_id)
@@ -19028,7 +19162,8 @@ async def help_snapshot(user: dict = Depends(require_session)):
     shard, and who else is on it."""
     async with hub.lock:
         sess = hub.get(user)
-        return {"entries": hub.help_board(), "fix": _help_fix(sess), "shard": _help_shard(sess)}
+        return {"entries": hub.help_board(), "fix": _help_fix(sess), "shard": _help_shard(sess),
+                "discord": _help_discord(user["id"])}
 
 
 @app.get("/api/help/{call_id}")
@@ -19060,6 +19195,7 @@ async def create_help(body: HelpIn, user: dict = Depends(require_session)):
             sess.live_shard(),
             sess.t if body.from_fix and poi is None else None)
         pub = hub._public_help(call)
+    _notify_bg(_notify_help_posted(call))    # before the edits the broadcast queues
     await hub.broadcast_help(ended)
     return pub
 

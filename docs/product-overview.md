@@ -75,7 +75,7 @@ Discord, Announcements, Apps, Data for admins), Setup guide (`#/setup`), legal
   presence (surface- and shard-aware), the online roster, LFG, warnings, op
   pings and dataset refreshes. In-process `Hub` ⇒ **single worker is mandatory**.
 - **Notifications** — `server/notify.py`: per-category Discord incoming
-  webhooks (events, ops, marketplace, goals, records, LFG, pirates, survey) as
+  webhooks (events, ops, marketplace, goals, records, LFG, pirates, calls for help, survey) as
   embed cards with deep links; paced under Discord's rate limit; delivery
   health shown in settings; per-member "don't @-ping me". Announcement wording
   is admin-editable through slot templates with a server-rendered preview; an

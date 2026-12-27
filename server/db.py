@@ -767,7 +767,9 @@ CREATE TABLE IF NOT EXISTS help_calls (
     created      REAL NOT NULL,
     expires      REAL NOT NULL,
     closed       REAL,               -- NULL while open
-    close_reason TEXT                -- resolved | cancelled | expired | replaced | removed
+    close_reason TEXT,               -- resolved | cancelled | expired | replaced | removed
+    discord_msg    TEXT,             -- its Discord post, so we can keep it current
+    discord_thread TEXT              -- …and the forum thread that post is in, if any
 );
 
 -- Member blueprint library (#25.1): which crafting recipes a member owns / can
@@ -1282,6 +1284,8 @@ def init(db_path) -> None:
         # else. Logged in intel_mod_log as lock / unlock.
         _ensure_column("intel_entries", "locked_at", "TEXT")
         _ensure_column("intel_entries", "locked_by", "TEXT")
+        _ensure_column("help_calls", "discord_msg", "TEXT")
+        _ensure_column("help_calls", "discord_thread", "TEXT")
         _init_intel_search()
         _migrate_nyx1_frame()
 
@@ -5181,7 +5185,8 @@ def warning_delete_for(poster: str) -> None:
 
 
 _HELP_COLS = ("caller", "kind", "details", "place", "poi_id", "system", "shard", "fix_t",
-              "responders", "restarted", "created", "expires", "closed", "close_reason")
+              "responders", "restarted", "created", "expires", "closed", "close_reason",
+              "discord_msg", "discord_thread")
 
 
 def _help_row_to_dict(r: sqlite3.Row) -> dict:

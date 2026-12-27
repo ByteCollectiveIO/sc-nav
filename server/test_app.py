@@ -1886,6 +1886,195 @@ class WarningBoardTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/warnings/999/confirm").status_code, 404)
 
 
+class HelpDiscordTests(unittest.TestCase):
+    """#52 slice 2: a call's Discord post. What it says, who it pings, and that
+    edits leave it showing what is true."""
+    ROLE = "123456789012345678"
+
+    def setUp(self):
+        tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp.close()
+        self.addCleanup(lambda: Path(tmp.name).unlink(missing_ok=True))
+        db.init(Path(tmp.name))
+        db.set_setting(notify._webhook_key("help"), _GOOD_WEBHOOK)
+        self.role()
+        for box in (app.hub.help, app._help_ping_at, app._help_post_shows, app._help_edit_pending,
+                    app._rate_hits):
+            box.clear()
+            self.addCleanup(box.clear)
+        self.real_edit = notify.edit_message
+        self.sent, self.edits, self.answers, self.reply = [], [], [], {"message_id": "55", "thread_id": None}
+
+        async def _send(category, text, **kw):
+            self.sent.append({"category": category, "text": text, **kw})
+            return self.reply
+
+        async def _edit(category, mid, **kw):
+            self.edits.append({"mid": mid, **kw})
+            return self.answers.pop(0) if self.answers else "ok"
+        for obj, name, new in ((notify, "send", _send), (notify, "edit_message", _edit),
+                               (app, "_HELP_EDIT_DELAY_S", 0.0),
+                               (app, "PUBLIC_BASE_URL", "https://nav.example.org")):
+            self.addCleanup(setattr, obj, name, getattr(obj, name))
+            setattr(obj, name, new)
+
+    def role(self, label="Rescue"):
+        db.set_setting(app._HELP_PING_ROLE_KEY, json.dumps([{"id": self.ROLE, "label": label}]))
+
+    def call(self, caller="1", **kw):
+        c, _ = app.hub.post_help(caller, "medical", kw.get("details", "AA turrets"), "Daymar", None,
+                                 "Stanton", kw.get("shard"), None)
+        return c
+
+    def go(self, *steps):
+        """Run each step, letting the edits it queued finish before the next."""
+        async def _run():
+            for s in steps:
+                r = s()
+                if asyncio.iscoroutine(r):
+                    await r
+                while app._notify_tasks:
+                    await asyncio.gather(*list(app._notify_tasks))
+        asyncio.run(_run())
+
+    def post(self, c):
+        self.go(lambda: app._notify_help_posted(c))
+
+    def test_post_carries_the_details_and_pings_only_the_role(self):
+        c = self.call(details="Turrets @everyone <@99> <@&77> [x](https://e.vil)")
+        self.post(c)
+        m, = self.sent
+        self.assertEqual((m["category"], m["text"], m["roles"]), ("help", f"<@&{self.ROLE}>", [self.ROLE]))
+        self.assertNotIn("mentions", m)
+        body = m["embed"]["description"]
+        self.assertIn("Turrets @everyone", body)
+        self.assertNotIn("[x](", body)
+        self.assertIn(f"https://nav.example.org/#/help/{c['id']}", body)
+        self.assertEqual(db.help_get(c["id"])["discord_msg"], "55")
+        self.assertFalse(self.edits)
+
+    def test_no_coordinates_and_no_names_on_the_shard(self):
+        sess = app.hub.sessions["2"] = app.Session({"id": "2", "username": "two"})
+        self.addCleanup(app.hub.sessions.pop, "2", None)
+        sess.shard, sess.shard_t, sess.share_presence = "eu-9", time.time(), True
+        mine = app.hub.sessions["1"] = app.Session({"id": "1", "username": "one"})
+        self.addCleanup(app.hub.sessions.pop, "1", None)
+        mine.x, mine.y, mine.z = 987654321.5, 1.0, 2.0
+        self.post(self.call(shard="eu-9"))
+        blob = json.dumps(self.sent[0]["embed"])
+        self.assertIn("1 member on the same shard", blob)
+        self.assertNotIn(app._resolve_member_name("2", None), blob)
+        self.assertNotIn("987654321", blob)
+
+    def test_ping_cooldown_is_per_member_and_only_for_pings_that_went_out(self):
+        self.reply = False
+        self.post(self.call())
+        self.reply = {"message_id": "55", "thread_id": None}
+        self.post(self.call())
+        self.post(self.call())
+        self.post(self.call(caller="2"))
+        self.assertEqual([m["roles"] for m in self.sent], [[self.ROLE], [self.ROLE], [], [self.ROLE]])
+        app._help_ping_at["1"] -= app.HELP_PING_S + 1
+        self.post(self.call())
+        self.assertEqual(self.sent[-1]["roles"], [self.ROLE])
+
+    def test_without_a_role_or_a_channel(self):
+        db.set_setting(app._HELP_PING_ROLE_KEY, "[]")
+        self.post(self.call())
+        self.assertEqual((self.sent[0]["text"], self.sent[0]["roles"]), ("", []))
+        self.assertFalse(app._help_ping_at)
+        db.set_setting(notify._webhook_key("help"), "")
+        self.post(self.call())
+        self.assertEqual(len(self.sent), 1)
+
+    def test_changes_edit_the_post_and_nothing_new_is_sent(self):
+        c = self.call()
+        self.post(c)
+        self.go(lambda: app.hub.respond_help(c["id"], "2", True) and app.hub.broadcast_help(),
+                lambda: app.hub.broadcast_help(),                # nothing changed: no edit
+                lambda: app.hub.broadcast_help([app.hub.close_help(c["id"], "resolved")]))
+        self.assertEqual(len(self.sent), 1)
+        going, done = [e["embed"] for e in self.edits]
+        self.assertIn(app._md_plain(app._resolve_member_name("2", None)), going["description"])
+        self.assertTrue(done["title"].startswith("✅ Resolved"))
+        self.assertEqual(done["color"], app._EMBED_GOOD)
+        self.assertNotIn("On my way", done["description"])
+        self.assertFalse(app._help_edit_pending or app._help_post_shows)
+
+    def test_a_call_that_ends_while_posting_is_still_marked(self):
+        c = self.call()
+
+        async def _slow(category, text, **kw):
+            app.hub.close_help(c["id"], "cancelled")
+            return self.reply
+        notify.send = _slow
+        self.post(c)
+        self.assertTrue(self.edits[-1]["embed"]["title"].startswith("Cancelled"))
+
+    def test_failed_edits_retry_then_stop_and_a_deleted_post_is_forgotten(self):
+        c = self.call()
+        self.post(c)
+        self.answers = ["error", "ok"]
+        c["details"] = "new"
+        self.go(lambda: app.hub.broadcast_help())
+        self.assertEqual(len(self.edits), 2)
+        self.answers = ["error"] * 9
+        c["details"] = "newer"
+        self.go(lambda: app.hub.broadcast_help())
+        self.assertEqual(len(self.edits), 6)
+        self.answers = ["gone"]
+        self.go(lambda: app.hub.broadcast_help(), lambda: app.hub.broadcast_help())
+        self.assertEqual(len(self.edits), 7)
+        self.assertIsNone(db.help_get(c["id"])["discord_msg"])
+
+    def test_a_forum_post_is_edited_in_its_thread(self):
+        self.reply = {"message_id": "55", "thread_id": "77"}
+        c = self.call()
+        self.post(c)
+        app.hub.help[c["id"]] = c = db.help_get(c["id"])          # after a restart
+        app._help_post_shows.clear()
+        self.go(lambda: app.hub.broadcast_help([app.hub.close_help(c["id"], "expired")]))
+        self.assertEqual((self.edits[-1]["mid"], self.edits[-1]["thread_id"]), ("55", "77"))
+
+    def test_leaving_the_org_takes_your_words_off_the_post(self):
+        c = self.call(details="my secret spot")
+        self.post(c)
+        self.go(lambda: app.hub.broadcast_help(app.hub.drop_help_for("1")[0]))
+        blob = json.dumps(self.edits[-1]["embed"])
+        for gone in ("my secret spot", "Daymar", app._resolve_member_name("1", None)):
+            self.assertNotIn(gone, blob)
+
+    def test_form_says_what_discord_will_do(self):
+        self.assertEqual(app._help_discord("1"), {"role": "Rescue", "wait_s": 0.0})
+        self.post(self.call())
+        self.assertGreater(app._help_discord("1")["wait_s"], 590)
+        db.set_setting(app._HELP_PING_ROLE_KEY, "[]")
+        self.assertIsNone(app._help_discord("1")["role"])
+        db.set_setting(notify._webhook_key("help"), "")
+        self.assertIsNone(app._help_discord("1"))
+
+    def test_role_setting_takes_a_pasted_mention_and_clears(self):
+        admin = {"id": "1", "username": "a", "is_admin": True}
+        for dep in (app.require_admin, app.require_session, app.require_user):
+            app.app.dependency_overrides[dep] = lambda: admin
+        self.addCleanup(app.app.dependency_overrides.clear)
+        self.addCleanup(setattr, app, "session_user", app.session_user)
+        app.session_user = lambda request: admin
+        client = TestClient(app.app)
+        put = lambda rid: client.post("/api/settings", json={"help_ping_role": {"id": rid, "label": "@Med"}})
+        self.assertEqual(put(f"<@&{self.ROLE}>").json()["help_ping_role"], {"id": self.ROLE, "label": "Med"})
+        self.assertEqual(put("everyone").status_code, 400)
+        self.assertEqual(client.get("/api/settings").json()["help_ping_role"]["id"], self.ROLE)
+        self.assertIsNone(put("").json()["help_ping_role"])
+
+    def test_edit_url_names_the_thread(self):
+        asked = []
+        self.addCleanup(setattr, notify, "_post", notify._post)
+        notify._post = lambda url, *a: asked.append(url)
+        asyncio.run(self.real_edit("help", "55", embed={"title": "x"}, thread_id="77"))
+        self.assertTrue(asked[0].endswith("/messages/55?thread_id=77"), asked)
+
+
 class WarningAnnounceTests(unittest.TestCase):
     """Backlog #24 — opt-in 'announce to Discord' for a danger warning: a channel
     broadcast (no @mentions), rate-limited per member, silent when the pirates webhook
@@ -15833,6 +16022,13 @@ def _notify_golden_run() -> dict:
         run("warning_lane_noanchor", app._notify_warning_posted({**wbase, "kind": "lane", "threat": "pvp",
                                                                 "severity": "active", "anchor_a": None,
                                                                 "anchor_b": None, "location": "Crusader lanes"}))
+        hcall = {"id": 12, "caller": "4242", "kind": "medical", "place": "2.1 km from Port_X, Daymar",
+                 "details": "AA *turrets* north.\n\n[x](https://e.vil)", "poi_id": None, "system": "Stanton",
+                 "shard": None, "fix_t": 1792726000.0, "responders": [], "restarted": [],
+                 "created": 1792726500.0, "expires": 1792728300.0, "closed": None, "close_reason": None}
+        run("help_open", app._notify_help_posted(dict(hcall)))
+        run("help_resolved", app._notify_help_posted({**hcall, "shard": "eu_1", "responders": ["111"],
+                                                      "closed": 1792727000.0, "close_reason": "resolved"}))
         lines = [{"name": "Iron", "have": 10, "needed": 40, "unit": "SCU", "min_q": 500},
                  {"name": "Hull plate", "have": 2, "needed": 2, "unit": ""}]
         goal = {"id": 9, "title": "Build an Idris", "kind": "materials",
@@ -15978,7 +16174,8 @@ class NotifyTemplateEngineTests(unittest.TestCase):
         raw_ok = {"icon", "heading", "kind_label", "headline", "call_to_action", "posted",
                   "start", "start_relative", "old_start", "signups_close", "length",
                   "crew", "needs", "severity", "threat", "comms", "roe", "read_more",
-                  "progress", "system", "rev", "patch", "asked", "verb"}
+                  "progress", "system", "rev", "patch", "asked", "verb",
+                  "position_taken", "open_until", "same_shard", "link"}
         for key, t in self.nt.TEMPLATES.items():
             for name, v in t.vars.items():
                 if not v.md:

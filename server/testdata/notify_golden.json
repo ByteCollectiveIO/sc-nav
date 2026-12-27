@@ -181,6 +181,34 @@
    "text": ""
   }
  ],
+ "help_open": [
+  {
+   "category": "help",
+   "embed": {
+    "color": 15684432,
+    "description": "AA *turrets* north.\n\n\\[x\\](https://e.vil)\n\n**Where** 2.1 km from Port\\_X, Daymar · Stanton\n**Position taken** <t:1792726000:R>\n**Shard** unknown\n**On the way** nobody yet\n**Open until** <t:1792728300:t>\n\n[Open the call and tap On my way](https://nav.example.org/#/help/12)",
+    "title": "🚑 Member 4242 needs help: medical",
+    "url": "https://nav.example.org/#/help/12"
+   },
+   "files": [],
+   "mentions": null,
+   "text": ""
+  }
+ ],
+ "help_resolved": [
+  {
+   "category": "help",
+   "embed": {
+    "color": 6732650,
+    "description": "AA *turrets* north.\n\n\\[x\\](https://e.vil)\n\n**Where** 2.1 km from Port\\_X, Daymar · Stanton\n**Shard** eu\\_1",
+    "title": "✅ Resolved · 🚑 Member 4242 needs help: medical",
+    "url": "https://nav.example.org/#/help/12"
+   },
+   "files": [],
+   "mentions": null,
+   "text": ""
+  }
+ ],
  "intel_published_report": [
   {
    "category": "intel_report",
