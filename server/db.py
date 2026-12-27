@@ -769,7 +769,9 @@ CREATE TABLE IF NOT EXISTS help_calls (
     closed       REAL,               -- NULL while open
     close_reason TEXT,               -- resolved | cancelled | expired | replaced | removed
     discord_msg    TEXT,             -- its Discord post, so we can keep it current
-    discord_thread TEXT              -- …and the forum thread that post is in, if any
+    discord_thread TEXT,             -- …and the forum thread that post is in, if any
+    position     TEXT,               -- json, in the BODY's frame; responders only, gone once closed
+    place_auto   INTEGER             -- 1 = `place` was filled in from a fix, so new fixes rewrite it
 );
 
 -- Member blueprint library (#25.1): which crafting recipes a member owns / can
@@ -1286,6 +1288,8 @@ def init(db_path) -> None:
         _ensure_column("intel_entries", "locked_by", "TEXT")
         _ensure_column("help_calls", "discord_msg", "TEXT")
         _ensure_column("help_calls", "discord_thread", "TEXT")
+        _ensure_column("help_calls", "position", "TEXT")
+        _ensure_column("help_calls", "place_auto", "INTEGER")
         _init_intel_search()
         _migrate_nyx1_frame()
 
@@ -5186,7 +5190,7 @@ def warning_delete_for(poster: str) -> None:
 
 _HELP_COLS = ("caller", "kind", "details", "place", "poi_id", "system", "shard", "fix_t",
               "responders", "restarted", "created", "expires", "closed", "close_reason",
-              "discord_msg", "discord_thread")
+              "discord_msg", "discord_thread", "position", "place_auto")
 
 
 def _help_row_to_dict(r: sqlite3.Row) -> dict:
@@ -5194,12 +5198,15 @@ def _help_row_to_dict(r: sqlite3.Row) -> dict:
     out["details"] = out["details"] or ""
     out["responders"] = _u(r["responders"]) or []
     out["restarted"] = _u(r["restarted"]) or []
+    out["position"] = _u(r["position"]) or None
+    out["place_auto"] = bool(r["place_auto"])
     return out
 
 
 def _help_values(c: dict) -> list:
-    return [_j(c.get(k) or []) if k in ("responders", "restarted") else c.get(k)
-            for k in _HELP_COLS]
+    return [_j(c.get(k) or []) if k in ("responders", "restarted")
+            else (_j(c[k]) if c.get(k) else None) if k == "position"
+            else c.get(k) for k in _HELP_COLS]
 
 
 def help_open_calls() -> list[dict]:
