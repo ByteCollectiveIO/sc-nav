@@ -27,7 +27,7 @@ drift — trust grep and CI, not the citation.
 
 | Doc | Status | Covers |
 |---|---|---|
-| [call-for-help.md](call-for-help.md) | 📐 design 2026-12-27 | #52: org-wide call for help: board and banner, opt-in Discord role ping, one-tap **On my way**, navigate to the caller. Exact coordinates to responders only; no telemetry |
+| [call-for-help.md](call-for-help.md) | 🔨 slice 1 built 2026-12-27 | #52: org-wide call for help: board and banner, opt-in Discord role ping, one-tap **On my way**, navigate to the caller. Exact coordinates to responders only; no telemetry |
 | [overlay-app.md](overlay-app.md) | 📐 design 2026-12-27 | #53: the overlay's new direction, over #40.1 / #40.2: a `/hud` page for any browser, an Electron prototype with a go/no-go decision, then an app with the watcher bundled inside, then on-device position estimates (#56) |
 | [survey-platform.md](survey-platform.md) | ✅ slices 0–5 shipped v0.64–0.72 · rest 📐 design | #37: survey tool → prospecting suite — **radar layers, $$$ value tiers, ore-first routing, scan detail, arrival routing, coverage gaps + the always-on overview map, survey stats + Org Intel Surveying + Discord milestones + radar drift nudge ALL live**; remaining: patch staleness, cross-org import, mark kinds |
 | [uex-data-contribution.md](uex-data-contribution.md) | 🔨 slice 0 built 2026-08-02 (v0.87.0) · outbound 🅿 parked | #39: **slice 0 (local price overlay) SHIPPED, fed by #41's log-derived observations** — org prices beat the UEX scrape per (terminal, commodity, side) newest-wins, per-side freshness + `⚡ org` badges, ≥2-confirm ingest gate, `is_missing` rows from stockouts. The outbound half (posting back to UEX: credential models, the screenshot blocker, quality guardrails) stays parked |

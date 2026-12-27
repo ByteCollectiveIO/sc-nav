@@ -50,6 +50,7 @@ Eleven apps in three themed launcher groups, plus account and admin surfaces.
 | Ops | `#/ops` · `#/ops/<id>` | Run a mission and keep its record: Setup → Live → Settle → Closed; attendance, guests, deputies; ledger → equal split → minimal payment list confirmed by recipients; contracts checklist; verifiable loot rolls (Need/Want/Pass); standalone loot-roll tool; Discord record; participation stats | [event-operations.md](event-operations.md) |
 | Group Finder | `#/lfg` | LFG board (looking-for-members / looking-to-join), playstyle tags, suggested matches, promote-to-event, Discord announce; live Who's Online roster | [who-is-online-lfg.md](who-is-online-lfg.md) |
 | Danger Board | `#/pirates` | Community pirate warnings (point/lane, players/NPCs, severity, still-active confirms, age-off); feeds hazard volumes into both planners' detour routing (avoid is the default); "organize hunt" → event | [pirate-warnings.md](pirate-warnings.md), [snare-detour-routing.md](snare-detour-routing.md) |
+| Call for Help | `#/help` | Not a tile: header pill, site-wide banner, one page per call. Type, place from the last fix, details; **On my way**; 30 min life, 2 h limit. Discord and navigation to come | [call-for-help.md](call-for-help.md) |
 
 **Run the Org** — logistics & management:
 | App | Route | What it does | Spec |

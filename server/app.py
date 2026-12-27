@@ -1444,6 +1444,11 @@ class MemberDirectory:
         db.set_notify_opt_out(did, opt_out)
         self.by_id.setdefault(did, {"discord_id": did})["notify_opt_out"] = 1 if opt_out else 0
 
+    def set_help_muted(self, discord_id: str, muted: bool) -> None:
+        did = str(discord_id)
+        db.set_help_muted(did, muted)
+        self.by_id.setdefault(did, {"discord_id": did})["help_muted"] = 1 if muted else 0
+
     def set_member_note(self, discord_id: str, column: str, text: str | None) -> None:
         did = str(discord_id)
         db.set_member_note(did, column, text)
@@ -2093,6 +2098,9 @@ _RATE_LIMITS = {
     # Flags (#50 slice 8b): a member flags a handful of things a week; a loop
     # filling the admin queue is not.
     "flag": (20, 3600.0),
+    # Calls for help (#52): every write reaches every tab. A rescue is a dozen
+    # taps; a loop sending and replacing calls is not.
+    "help": (40, 600.0),
     # Payment screenshots (#51): one per payment, inside the image quota; a
     # loop would fill that quota for everyone.
     "proof": (30, 3600.0),
@@ -2556,6 +2564,20 @@ WARNING_ANNOUNCE_COOLDOWN_S = 600.0
 WARNINGS_MAX_PER_MEMBER = 12   # flood guard: distinct active dangers one member may hold
 _warning_announce_at: dict[str, float] = {}   # poster id -> last announce (monotonic)
 
+# Call for help (#52, docs/call-for-help.md). One open call per member; it lives
+# 30 minutes, the caller can extend it, and each responder's first "On my way"
+# restarts the clock once (the caller is in game and will miss the question, and
+# an expiry must not strand someone already flying). Two hours is the hard end.
+HELP_KINDS = ("medical", "combat", "fuel", "stranded", "other")
+HELP_LIFE_S = 1800.0
+HELP_ASK_S = 300.0          # "Still need help?" shows this long before the end
+HELP_MAX_S = 7200.0
+HELP_KEEP_S = 30 * 86400.0  # a closed call's link keeps working this long
+_HELP_DETAILS_MAX = 500
+_HELP_PLACE_MAX = 160
+_HELP_NEAR_M = 100_000.0        # name the nearest POI within this on/near a body
+_HELP_NEAR_SPACE_M = 1_000_000.0  # …and within this in open space
+
 # Listing announce shouts share the same per-member cooldown shape, but the price
 # of the message sets the length: a craft request @-mentions every member whose
 # library holds the recipe, so it stays on the long fuse; a sale/auction/barter
@@ -2929,6 +2951,8 @@ class SessionHub:
         # Pirate danger warnings (#24): id -> warning. Persisted (survives restart)
         # and community-refreshable; ages off purely by the clock like `lfg`.
         self.warnings: dict[int, dict] = {}
+        # Open calls for help (#52): id -> row. Closed ones are only in the DB.
+        self.help: dict[int, dict] = {}
         self._warning_seq = 0
         # Set when a shared POI/observation changes; flushed off-lock ~1 Hz by the
         # presence broadcaster (see mark_dataset_dirty). Coalesces a burst of
@@ -3418,6 +3442,107 @@ class SessionHub:
         await self.send_to_all_clients(
             {"type": "warnings", "entries": self.warnings_board()})
 
+    # --- call for help (#52) -------------------------------------------------
+    # Every method: call under the lock. A method that closes calls returns them,
+    # so the caller can tell the responders why (`broadcast_help(ended=…)`).
+
+    def _end_help(self, call: dict, reason: str) -> dict:
+        self.help.pop(call["id"], None)
+        call["closed"], call["close_reason"] = time.time(), reason
+        db.help_update(call)
+        return call
+
+    def post_help(self, caller: str, kind: str, details: str, place: str,
+                  poi_id: int | None, system: str | None, shard: str | None,
+                  fix_t: float | None) -> tuple[dict, list[dict]]:
+        """Send a call; the member's open one, if any, is replaced."""
+        ended = [self._end_help(c, "replaced") for c in list(self.help.values())
+                 if c["caller"] == caller]
+        now = time.time()
+        call = {"caller": caller, "kind": kind, "details": details, "place": place,
+                "poi_id": poi_id, "system": system, "shard": shard, "fix_t": fix_t,
+                "responders": [], "restarted": [], "created": now,
+                "expires": now + HELP_LIFE_S, "closed": None, "close_reason": None}
+        call["id"] = db.help_insert(call)
+        self.help[call["id"]] = call
+        db.help_purge(now - HELP_KEEP_S)
+        return call, ended
+
+    @staticmethod
+    def _restart_help_clock(call: dict) -> None:
+        call["expires"] = max(call["expires"], min(time.time() + HELP_LIFE_S,
+                                                   call["created"] + HELP_MAX_S))
+
+    def respond_help(self, call_id: int, uid: str, on: bool) -> dict | None:
+        """Say (or take back) "On my way". The first time per member restarts the
+        clock; toggling can't hold a call open."""
+        call = self.help.get(call_id)
+        if call is None:
+            return None
+        if on and uid not in call["responders"]:
+            call["responders"].append(uid)
+            if uid not in call["restarted"]:
+                call["restarted"].append(uid)
+                self._restart_help_clock(call)
+        elif not on and uid in call["responders"]:
+            call["responders"].remove(uid)
+        db.help_update(call)
+        return call
+
+    def close_help(self, call_id: int, reason: str) -> dict | None:
+        call = self.help.get(call_id)
+        return self._end_help(call, reason) if call else None
+
+    def drop_help_for(self, uid: str) -> tuple[list[dict], bool]:
+        """A member left the org or deleted their account: end their call and take
+        them off everyone else's. Returns (ended calls, anything changed)."""
+        ended, changed = [], False
+        for c in list(self.help.values()):
+            if c["caller"] == uid:
+                ended.append(self._end_help(c, "removed"))
+            elif uid in c["responders"]:
+                c["responders"].remove(uid)
+                db.help_update(c)
+                changed = True
+        return ended, changed or bool(ended)
+
+    def prune_help(self, now: float) -> list[dict]:
+        return [self._end_help(c, "expired") for c in list(self.help.values())
+                if now >= c["expires"]]
+
+    def _public_help(self, c: dict) -> dict:
+        """Wire form for one call. Goes to EVERY tab, so it must never carry a
+        position; that belongs in the responder's own session frame."""
+        now = time.time()
+        return {
+            "id": c["id"], "caller_id": c["caller"],
+            "caller": _resolve_member_name(c["caller"], None),
+            "kind": c["kind"], "details": c["details"], "place": c["place"],
+            "poi_id": c["poi_id"], "system": c["system"], "shard": c["shard"],
+            "fix_age_s": max(0.0, now - c["fix_t"]) if c["fix_t"] else None,
+            "responders": [{"id": u, "name": _resolve_member_name(u, None)}
+                           for u in c["responders"]],
+            "age_s": max(0.0, now - c["created"]),
+            "expires_s": max(0.0, c["expires"] - now),
+            # False once the clock already runs to the two-hour end.
+            "can_extend": c["expires"] < c["created"] + HELP_MAX_S,
+            "closed": c["closed"] is not None, "close_reason": c["close_reason"],
+            "closed_age_s": max(0.0, now - c["closed"]) if c["closed"] else None,
+        }
+
+    def help_board(self) -> list[dict]:
+        return [self._public_help(c) for c in
+                sorted(self.help.values(), key=lambda c: c["created"], reverse=True)]
+
+    def help_frame(self, ended=()) -> dict:
+        """The whole board, plus the calls that just closed so a responder's tab
+        can say why the one they were flying to disappeared."""
+        return {"type": "help", "entries": self.help_board(),
+                "ended": [self._public_help(c) for c in ended]}
+
+    async def broadcast_help(self, ended=()) -> None:
+        await self.send_to_all_clients(self.help_frame(ended))
+
     def active_trade_warnings(self) -> list[dict]:
         """Snapshot of the live danger board as internal records, for the trade
         planner's avoid/warn modes (#24). Call under the lock — the returned list is a
@@ -3596,6 +3721,7 @@ async def presence_broadcaster():
                 # even if the poster steps away, and survives restarts.)
                 lfg_changed = hub.prune_lfg(now)
                 warnings_changed = hub.prune_warnings(now)
+                help_ended = hub.prune_help(now)
                 if upserts:
                     frames.append({"type": "presence", "op": "upsert", "users": upserts})
                 for uid in removes:
@@ -3607,6 +3733,8 @@ async def presence_broadcaster():
                     frames.append({"type": "lfg", "entries": hub.lfg_board()})
                 if warnings_changed:
                     frames.append({"type": "warnings", "entries": hub.warnings_board()})
+                if help_ended:
+                    frames.append(hub.help_frame(help_ended))
                 # Coalesced shared-dataset refresh (see mark_dataset_dirty): pick up
                 # the OPEN-tab sessions to recompute, but do the CPU + WS work below,
                 # off the lock.
@@ -3858,6 +3986,11 @@ async def _start_presence_broadcaster():
     for w in db.warnings_all():
         hub.warnings[w["id"]] = w
     hub._warning_seq = max([0, *hub.warnings])
+    # …and the open calls for help (#52); one that ran out while we were down
+    # closes on the first broadcaster tick.
+    for c in db.help_open_calls():
+        hub.help[c["id"]] = c
+    db.help_purge(time.time() - HELP_KEEP_S)
     asyncio.create_task(presence_broadcaster())
     asyncio.create_task(event_reminder_loop())
     asyncio.create_task(market_sweep_loop())
@@ -17547,6 +17680,9 @@ async def _drop_member_session(uid: str) -> None:
     async with hub.lock:
         sess = hub.sessions.pop(uid, None)
         hub.drop_presence(uid)
+        help_ended, help_changed = hub.drop_help_for(uid)
+    if help_changed:
+        await hub.broadcast_help(help_ended)
     if sess is not None:
         for ws in list(sess.ws_clients):
             try:
@@ -18745,6 +18881,167 @@ async def delete_warning(warning_id: int, user: dict = Depends(require_session))
     return {"ok": True}
 
 
+# --- call for help (#52) ---------------------------------------------------
+
+
+class HelpIn(BaseModel):
+    kind: Literal["medical", "combat", "fuel", "stranded", "other"]
+    details: str = Field(default="", max_length=_HELP_DETAILS_MAX)
+    place: str = Field(min_length=1, max_length=_HELP_PLACE_MAX)
+    poi_id: int | None = None         # set when the caller picked a POI
+    system: str | None = Field(default=None, max_length=_NAME_MAX)
+    shard: str | None = Field(default=None, max_length=_NAME_MAX)
+    # The place is still the one we filled in from the last fix, so its age means
+    # something. False once the caller typed their own.
+    from_fix: bool = False
+
+
+class HelpDetailsIn(BaseModel):
+    details: str = Field(default="", max_length=_HELP_DETAILS_MAX)
+
+
+class HelpRespondIn(BaseModel):
+    on: bool = True
+
+
+class HelpCloseIn(BaseModel):
+    reason: Literal["resolved", "cancelled"]
+
+
+def _help_fix(sess: Session) -> dict | None:
+    """Where the member's last fix puts them, in words, to pre-fill the composer.
+    The caller sees and can edit it before anyone else does. Their own PRIVATE
+    POIs are skipped all the same: a name nobody else knows helps no responder,
+    and it would be sent to the whole org."""
+    ns = sess.nav_state
+    if not ns or sess.t is None:
+        return None
+    cont = ns.get("container")
+    reach = _HELP_NEAR_M if cont else _HELP_NEAR_SPACE_M
+    near = None
+    for p in ns.get("nearest_pois") or ():
+        poi = nav.pois.get(p.get("id"))
+        if poi is None or getattr(poi, "private", False) or p.get("distance_m") is None:
+            continue
+        if p["distance_m"] <= reach:
+            near = p
+        break
+    where = cont["name"] if cont else "open space"
+    if near is None:
+        place = where
+    else:
+        km = near["distance_m"] / 1000.0
+        dist = f"{km:.1f} km" if km < 10 else f"{km:,.0f} km"
+        place = f"{dist} from {near['name']}"
+        if near["name"] != where:
+            place += f", {where}"
+    return {"place": place[:_HELP_PLACE_MAX], "system": ns.get("system"),
+            "shard": sess.shard, "age_s": max(0.0, time.time() - sess.t)}
+
+
+def _own_help_call(call_id: int, user: dict, *, admin_ok: bool = False) -> dict:
+    """The open call, or 404/403. Call under the lock."""
+    call = hub.help.get(call_id)
+    if call is None:
+        raise HTTPException(status_code=404, detail="That call has ended.")
+    if call["caller"] != user["id"] and not (admin_ok and user.get("is_admin")):
+        raise HTTPException(status_code=403, detail="Only the caller can do that.")
+    return call
+
+
+@app.get("/api/help")
+async def help_snapshot(user: dict = Depends(require_session)):
+    """Open calls (public form) + where the caller's last fix puts them."""
+    async with hub.lock:
+        return {"entries": hub.help_board(), "fix": _help_fix(hub.get(user))}
+
+
+@app.get("/api/help/{call_id}")
+async def help_one(call_id: int, user: dict = Depends(require_session)):
+    """One call, open or closed within the last 30 days: where its link lands."""
+    async with hub.lock:
+        call = hub.help.get(call_id) or db.help_get(call_id)
+        if call is None:
+            raise HTTPException(status_code=404, detail="No such call.")
+        return hub._public_help(call)
+
+
+@app.post("/api/help")
+async def create_help(body: HelpIn, user: dict = Depends(require_session)):
+    """Send a call for help. Replaces the member's open call."""
+    rate_limit("help", user["id"])
+    place = " ".join(body.place.split())
+    if not place:
+        raise HTTPException(status_code=400, detail="Say where you are.")
+    async with hub.lock:
+        poi = nav.pois.get(body.poi_id) if body.poi_id is not None else None
+        if poi is not None and getattr(poi, "private", False):
+            poi = None
+        sess = hub.get(user)
+        call, ended = hub.post_help(
+            user["id"], body.kind, body.details.strip(), place,
+            poi.id if poi else None,
+            (poi.system if poi else None) or (body.system or "").strip() or None,
+            (body.shard or "").strip() or None,
+            sess.t if body.from_fix and poi is None else None)
+        pub = hub._public_help(call)
+    await hub.broadcast_help(ended)
+    return pub
+
+
+@app.patch("/api/help/{call_id}")
+async def edit_help(call_id: int, body: HelpDetailsIn, user: dict = Depends(require_session)):
+    rate_limit("help", user["id"])
+    async with hub.lock:
+        call = _own_help_call(call_id, user)
+        call["details"] = body.details.strip()
+        db.help_update(call)
+        pub = hub._public_help(call)
+    await hub.broadcast_help()
+    return pub
+
+
+@app.post("/api/help/{call_id}/respond")
+async def respond_help(call_id: int, body: HelpRespondIn, user: dict = Depends(require_session)):
+    """On my way (`on`: true) or not any more (false). Says which, rather than
+    toggling, so a double tap can't undo itself."""
+    rate_limit("help", user["id"])
+    async with hub.lock:
+        call = hub.help.get(call_id)
+        if call is None:
+            raise HTTPException(status_code=404, detail="That call has ended.")
+        if call["caller"] == user["id"]:
+            raise HTTPException(status_code=400, detail="That's your own call.")
+        pub = hub._public_help(hub.respond_help(call_id, user["id"], body.on))
+    await hub.broadcast_help()
+    return pub
+
+
+@app.post("/api/help/{call_id}/extend")
+async def extend_help(call_id: int, user: dict = Depends(require_session)):
+    """Still need help: restart the 30 minutes, up to two hours in all."""
+    rate_limit("help", user["id"])
+    async with hub.lock:
+        call = _own_help_call(call_id, user)
+        hub._restart_help_clock(call)
+        db.help_update(call)
+        pub = hub._public_help(call)
+    await hub.broadcast_help()
+    return pub
+
+
+@app.post("/api/help/{call_id}/close")
+async def close_help(call_id: int, body: HelpCloseIn, user: dict = Depends(require_session)):
+    """Resolved or cancelled, by the caller or an admin. Not rate-limited: ending
+    a call must always work."""
+    async with hub.lock:
+        _own_help_call(call_id, user, admin_ok=True)
+        call = hub.close_help(call_id, body.reason)
+        pub = hub._public_help(call)
+    await hub.broadcast_help([call])
+    return pub
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     # Browsers only; require a logged-in org member (session loaded from cookie).
@@ -18786,10 +19083,12 @@ async def websocket_endpoint(ws: WebSocket):
             online = hub.online_roster()
             board = hub.lfg_board()
             warnings = hub.warnings_board()
+            help_frame = hub.help_frame()
         await ws.send_text(json.dumps({"type": "roster", "users": roster}))
         await ws.send_text(json.dumps({"type": "online_roster", "users": online}))
         await ws.send_text(json.dumps({"type": "lfg", "entries": board}))
         await ws.send_text(json.dumps({"type": "warnings", "entries": warnings}))
+        await ws.send_text(json.dumps(help_frame))
         # Tell the new tab the current count immediately; tell everyone else only
         # when this member actually came online (a 2nd/3rd tab doesn't change it,
         # but their arrival does add them to everyone's online roster).
@@ -18942,6 +19241,7 @@ async def api_me(user: dict = Depends(require_session)):
             "ships": db.list_user_ships(user["id"]),
             "playstyle_tags": member_playstyles(members_dir.get(user["id"])),
             "notify_opt_out": bool((members_dir.get(user["id"]) or {}).get("notify_opt_out")),
+            "help_muted": bool((members_dir.get(user["id"]) or {}).get("help_muted")),
             "availability_note": (members_dir.get(user["id"]) or {}).get("availability_note") or "",
             "crafter_note": (members_dir.get(user["id"]) or {}).get("crafter_note") or "",
             "active_survey_zone": members_dir.active_survey_zone(user["id"]),
@@ -18960,6 +19260,8 @@ class ProfileIn(BaseModel):
     playstyle_tags: list[str] | None = Field(default=None, max_length=_PROFILE_MAX_TAGS)
     # Never @-ping me on Discord (2026-08 review). None = untouched.
     notify_opt_out: bool | None = None
+    # Hide the site-wide call-for-help banner (#52). None = untouched.
+    help_muted: bool | None = None
     # "Usually on: weekday evenings CET" — the light availability answer.
     # "" clears; None = untouched.
     availability_note: str | None = Field(default=None, max_length=120)
@@ -18990,6 +19292,8 @@ async def update_me(body: ProfileIn, user: dict = Depends(require_session)):
         members_dir.set_playstyles(uid, tags)
     if body.notify_opt_out is not None:
         members_dir.set_notify_opt_out(uid, body.notify_opt_out)
+    if body.help_muted is not None:
+        members_dir.set_help_muted(uid, body.help_muted)
     if body.availability_note is not None:
         members_dir.set_member_note(uid, "availability_note",
                                     body.availability_note.strip() or None)
@@ -22267,6 +22571,7 @@ async def delete_me(request: Request, user: dict = Depends(require_session)):
     uid = user["id"]
     async with hub.lock:
         player_ids = handles.player_ids_for(uid)
+        help_ended, help_changed = hub.drop_help_for(uid)   # before the rows go
         counts = db.delete_member(uid, player_ids)
 
         # Mirror the DB changes in the in-memory caches so nothing stale survives
@@ -22295,6 +22600,8 @@ async def delete_me(request: Request, user: dict = Depends(require_session)):
         hub.sessions.pop(uid, None)
         hub.mark_dataset_dirty()
     await hub.broadcast_online()
+    if help_changed:
+        await hub.broadcast_help(help_ended)
     request.session.clear()
     return {"ok": True, "deleted": counts}
 

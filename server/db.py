@@ -748,6 +748,28 @@ CREATE TABLE IF NOT EXISTS pirate_warnings (
     created       REAL NOT NULL       -- epoch seconds; a confirm/refresh bumps this
 );
 
+-- Call for help (#52, docs/call-for-help.md): a member in trouble, for the whole
+-- org to see. The open calls live in SessionHub.help; this table survives a
+-- restart and keeps a closed call readable for its link (deleted after 30 days).
+-- NO coordinates here: everything in a row is org-readable.
+CREATE TABLE IF NOT EXISTS help_calls (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,  -- never reused: #/help/<id> is a shared link
+    caller       TEXT NOT NULL,      -- Discord member id
+    kind         TEXT NOT NULL,      -- medical | combat | fuel | stranded | other
+    details      TEXT,               -- the caller's own words
+    place        TEXT NOT NULL,      -- what a responder reads: "near X, Daymar"
+    poi_id       INTEGER,            -- set when the caller picked a POI
+    system       TEXT,
+    shard        TEXT,
+    fix_t        REAL,               -- when the fix behind `place` was taken; NULL = typed by hand
+    responders   TEXT,               -- json list of member ids on their way
+    restarted    TEXT,               -- json list of ids whose "On my way" already restarted the clock
+    created      REAL NOT NULL,
+    expires      REAL NOT NULL,
+    closed       REAL,               -- NULL while open
+    close_reason TEXT                -- resolved | cancelled | expired | replaced | removed
+);
+
 -- Member blueprint library (#25.1): which crafting recipes a member owns / can
 -- make. Powers both the commission board's "N members can craft this" + "requests
 -- I can craft" filter AND the Resource Manager's "seed a craft goal from one of my
@@ -1048,6 +1070,7 @@ def init(db_path) -> None:
         _ensure_column("members", "appear_offline", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column("members", "playstyle_tags", "TEXT")   # JSON list, member profile (#30)
         _ensure_column("members", "notify_opt_out", "INTEGER NOT NULL DEFAULT 0")  # no Discord @-pings
+        _ensure_column("members", "help_muted", "INTEGER NOT NULL DEFAULT 0")  # no call-for-help banner (#52)
         # Discord role ids as of the member's last sign-in (JSON list): what
         # Intelligence clearance + reviewer roles are checked against (#50).
         _ensure_column("members", "discord_roles", "TEXT")
@@ -2047,6 +2070,16 @@ def set_notify_opt_out(discord_id: str, opt_out: bool) -> None:
             "INSERT INTO members (discord_id, notify_opt_out) VALUES (?,?) "
             "ON CONFLICT(discord_id) DO UPDATE SET notify_opt_out=excluded.notify_opt_out",
             (str(discord_id), 1 if opt_out else 0),
+        )
+
+
+def set_help_muted(discord_id: str, muted: bool) -> None:
+    """Member preference: hide the site-wide call-for-help banner (#52)."""
+    with _lock, _conn:
+        _conn.execute(
+            "INSERT INTO members (discord_id, help_muted) VALUES (?,?) "
+            "ON CONFLICT(discord_id) DO UPDATE SET help_muted=excluded.help_muted",
+            (str(discord_id), 1 if muted else 0),
         )
 
 
@@ -5012,6 +5045,17 @@ def delete_member(discord_id: str, player_ids: set[int]) -> dict:
             "UPDATE goals SET creator_id='' WHERE creator_id=?", (did,)).rowcount
         _conn.execute(
             "UPDATE catalog_items SET creator_id='' WHERE creator_id=?", (did,))
+        # Calls for help say where someone was and when: delete theirs, and take
+        # them off the closed calls they answered.
+        counts["help_calls"] = _conn.execute(
+            "DELETE FROM help_calls WHERE caller=?", (did,)).rowcount
+        for row in _conn.execute(
+                "SELECT id, responders, restarted FROM help_calls").fetchall():
+            old = [_u(row["responders"]) or [], _u(row["restarted"]) or []]
+            new = [[u for u in ids if u != did] for ids in old]
+            if new != old:
+                _conn.execute("UPDATE help_calls SET responders=?, restarted=? WHERE id=?",
+                              (_j(new[0]), _j(new[1]), row["id"]))
         # Marketplace listings are personal member-to-member sales — hard-delete the
         # member's own listings (and their offers), and their bids on others'.
         # Where they were merely a buyer, de-identify rather than delete the seller's
@@ -5131,6 +5175,61 @@ def warning_delete_for(poster: str) -> None:
     """Remove every warning a member posted (e.g. an admin purging a member)."""
     with _lock, _conn:
         _conn.execute("DELETE FROM pirate_warnings WHERE poster=?", (poster,))
+
+
+# --- Call for help (#52) ----------------------------------------------------
+
+
+_HELP_COLS = ("caller", "kind", "details", "place", "poi_id", "system", "shard", "fix_t",
+              "responders", "restarted", "created", "expires", "closed", "close_reason")
+
+
+def _help_row_to_dict(r: sqlite3.Row) -> dict:
+    out = {"id": r["id"], **{c: r[c] for c in _HELP_COLS}}
+    out["details"] = out["details"] or ""
+    out["responders"] = _u(r["responders"]) or []
+    out["restarted"] = _u(r["restarted"]) or []
+    return out
+
+
+def _help_values(c: dict) -> list:
+    return [_j(c.get(k) or []) if k in ("responders", "restarted") else c.get(k)
+            for k in _HELP_COLS]
+
+
+def help_open_calls() -> list[dict]:
+    """Every call still open, for seeding the in-memory board at boot."""
+    with _lock:
+        rows = _conn.execute("SELECT * FROM help_calls WHERE closed IS NULL").fetchall()
+    return [_help_row_to_dict(r) for r in rows]
+
+
+def help_get(call_id: int) -> dict | None:
+    with _lock:
+        r = _conn.execute("SELECT * FROM help_calls WHERE id=?", (call_id,)).fetchone()
+    return _help_row_to_dict(r) if r else None
+
+
+def help_insert(c: dict) -> int:
+    with _lock, _conn:
+        cur = _conn.execute(
+            f"INSERT INTO help_calls ({','.join(_HELP_COLS)}) "
+            f"VALUES ({','.join('?' * len(_HELP_COLS))})", _help_values(c))
+        return int(cur.lastrowid)
+
+
+def help_update(c: dict) -> None:
+    with _lock, _conn:
+        _conn.execute(
+            f"UPDATE help_calls SET {','.join(k + '=?' for k in _HELP_COLS)} WHERE id=?",
+            [*_help_values(c), c["id"]])
+
+
+def help_purge(closed_before: float) -> None:
+    """Delete calls that closed before a time (30-day retention)."""
+    with _lock, _conn:
+        _conn.execute("DELETE FROM help_calls WHERE closed IS NOT NULL AND closed < ?",
+                      (closed_before,))
 
 
 def _stock_row_to_dict(r) -> dict:

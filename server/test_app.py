@@ -1370,6 +1370,225 @@ class LFGAnnounceTests(unittest.TestCase):
         self.assertNotIn("1", app._lfg_announce_at)
 
 
+class CallForHelpTests(unittest.TestCase):
+    """#52 slice 1 (docs/call-for-help.md): send, respond, extend, edit, close,
+    expire, survive a restart, and never leak a position to the org."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        cls._tmp.close()
+        db.init(Path(cls._tmp.name))
+        cls._who = {"id": "1", "username": "tester", "is_admin": False}
+        for dep in (app.require_session, app.require_user):
+            app.app.dependency_overrides[dep] = lambda: dict(cls._who)
+        cls._orig_session_user = app.session_user
+        app.session_user = lambda request: dict(cls._who)
+        cls.client = TestClient(app.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        app.app.dependency_overrides.clear()
+        app.session_user = cls._orig_session_user
+        app.hub.help.clear()
+        for uid in ("1", "2", "3"):
+            app.hub.sessions.pop(uid, None)
+        Path(cls._tmp.name).unlink(missing_ok=True)
+
+    def setUp(self):
+        app.hub.help.clear()
+        with db._lock, db._conn:
+            db._conn.execute("DELETE FROM help_calls")
+        for uid in ("1", "2", "3"):
+            app.hub.sessions.pop(uid, None)
+        app._rate_hits.clear()
+        self.as_("1")
+
+    def as_(self, uid, admin=False):
+        self._who.update(id=uid, is_admin=admin)
+
+    def send(self, **kw):
+        r = self.client.post("/api/help", json={
+            "kind": "medical", "place": "Daymar", "details": "AA turrets to the north", **kw})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def post(self, call, path, **body):
+        return self.client.post(f"/api/help/{call['id']}/{path}", json=body)
+
+    def test_send_and_read(self):
+        c = self.send(system="Stanton", shard="eu-1")
+        self.assertEqual((c["kind"], c["place"], c["details"], c["system"], c["shard"]),
+                         ("medical", "Daymar", "AA turrets to the north", "Stanton", "eu-1"))
+        self.assertAlmostEqual(c["expires_s"], app.HELP_LIFE_S, delta=5)
+        self.assertIsNone(c["fix_age_s"])
+        self.assertEqual([e["id"] for e in self.client.get("/api/help").json()["entries"]], [c["id"]])
+
+    def test_bad_input_is_refused(self):
+        for bad in ({"kind": "mining"}, {"place": "   "}, {"place": ""}, {"details": "x" * 501}):
+            r = self.client.post("/api/help", json={"kind": "fuel", "place": "Daymar", **bad})
+            self.assertIn(r.status_code, (400, 422), bad)
+        self.assertFalse(app.hub.help)
+
+    def test_new_call_replaces_the_old_one(self):
+        first, second = self.send(), self.send(kind="fuel")
+        self.assertEqual(list(app.hub.help), [second["id"]])
+        old = self.client.get(f"/api/help/{first['id']}").json()
+        self.assertEqual((old["closed"], old["close_reason"]), (True, "replaced"))
+
+    def test_respond_is_explicit_and_not_for_the_caller(self):
+        c = self.send()
+        self.assertEqual(self.post(c, "respond", on=True).status_code, 400)
+        self.as_("2")
+        self.post(c, "respond", on=True)
+        r = self.post(c, "respond", on=True).json()          # a double tap
+        self.assertEqual([u["id"] for u in r["responders"]], ["2"])
+        self.assertEqual(self.post(c, "respond", on=False).json()["responders"], [])
+
+    def test_on_my_way_restarts_the_clock_once_per_member(self):
+        c = self.send()
+        row = app.hub.help[c["id"]]
+        self.as_("2")
+        row["expires"] = time.time() + 60
+        self.assertGreater(self.post(c, "respond", on=True).json()["expires_s"], 1700)
+        self.post(c, "respond", on=False)
+        row["expires"] = time.time() + 60
+        self.assertLess(self.post(c, "respond", on=True).json()["expires_s"], 61)
+        self.as_("3")
+        self.assertGreater(self.post(c, "respond", on=True).json()["expires_s"], 1700)
+
+    def test_nothing_runs_past_two_hours(self):
+        c = self.send()
+        row = app.hub.help[c["id"]]
+        row["created"] = time.time() - app.HELP_MAX_S + 600
+        row["expires"] = time.time() + 60
+        out = self.post(c, "extend").json()
+        self.assertLessEqual(out["expires_s"], 600)
+        self.assertFalse(out["can_extend"])
+        self.as_("2")
+        self.assertLessEqual(self.post(c, "respond", on=True).json()["expires_s"], 600)
+
+    def test_only_the_caller_extends_and_edits(self):
+        c = self.send()
+        r = self.client.patch(f"/api/help/{c['id']}", json={"details": "Turrets are down"})
+        self.assertEqual(r.json()["details"], "Turrets are down")
+        for admin in (False, True):
+            self.as_("2", admin)
+            self.assertEqual(self.post(c, "extend").status_code, 403)
+            self.assertEqual(self.client.patch(f"/api/help/{c['id']}",
+                                               json={"details": "x"}).status_code, 403)
+
+    def test_caller_or_admin_closes(self):
+        c = self.send()
+        self.as_("2")
+        self.assertEqual(self.post(c, "close", reason="resolved").status_code, 403)
+        self.assertEqual(self.post(c, "close", reason="expired").status_code, 422)
+        self.as_("2", admin=True)
+        self.assertEqual(self.post(c, "close", reason="resolved").json()["close_reason"], "resolved")
+        self.assertEqual(self.post(c, "respond", on=True).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/help/{c['id']}").json()["closed"], True)
+
+    def test_expiry_and_retention(self):
+        c = self.send()
+        self.assertEqual(app.hub.prune_help(time.time()), [])
+        ended = app.hub.prune_help(time.time() + app.HELP_LIFE_S + 1)
+        self.assertEqual([(e["id"], e["close_reason"]) for e in ended], [(c["id"], "expired")])
+        db.help_purge(time.time() - app.HELP_KEEP_S)
+        self.assertIsNotNone(db.help_get(c["id"]))
+        db.help_purge(time.time() + 1)
+        self.assertEqual(self.client.get(f"/api/help/{c['id']}").status_code, 404)
+        self.assertGreater(self.send()["id"], c["id"])       # a shared link is never reused
+
+    def test_open_calls_survive_a_restart(self):
+        c = self.send()
+        self.as_("2")
+        self.post(c, "respond", on=True)
+        self.assertEqual(db.help_open_calls(), [app.hub.help[c["id"]]])
+
+    def test_leaving_the_org_ends_the_call_and_the_response(self):
+        mine = self.send()
+        self.as_("2")
+        theirs = self.send()
+        self.as_("1")
+        self.post(theirs, "respond", on=True)
+        ended, changed = app.hub.drop_help_for("1")
+        self.assertTrue(changed)
+        self.assertEqual([(e["id"], e["close_reason"]) for e in ended], [(mine["id"], "removed")])
+        self.assertEqual(app.hub.help[theirs["id"]]["responders"], [])
+
+    def test_account_deletion_erases_calls_and_responses(self):
+        mine = self.send()
+        self.as_("2")
+        theirs = self.send()
+        self.as_("1")
+        self.post(theirs, "respond", on=True)
+        self.as_("2")
+        self.post(theirs, "close", reason="resolved")
+        db.delete_member("1", set())
+        self.assertIsNone(db.help_get(mine["id"]))
+        row = db.help_get(theirs["id"])
+        self.assertEqual((row["responders"], row["restarted"]), ([], []))
+
+    def _fix(self):
+        cont = next(c for c in app.nav.containers.values() if c.is_body and c.name == "Daymar")
+        x, y, z = cont.pos
+        r = self.client.post("/api/position", json={
+            "x": x + cont.body_radius + 50, "y": y, "z": z, "shard": "eu-9"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_prefill_comes_from_the_fix_and_has_no_coordinates(self):
+        self._fix()
+        fix = self.client.get("/api/help").json()["fix"]
+        self.assertEqual(set(fix), {"place", "system", "shard", "age_s"})
+        self.assertIn("Daymar", fix["place"])
+        self.assertEqual((fix["system"], fix["shard"]), ("Stanton", "eu-9"))
+        self.assertIsNotNone(self.send(from_fix=True)["fix_age_s"])
+        self.assertIsNone(self.send(from_fix=False)["fix_age_s"])
+
+    def test_prefill_never_names_a_private_poi(self):
+        self._fix()
+        sess = app.hub.sessions["1"]
+        near = next(p for p in sess.nav_state["nearest_pois"] if p["id"] in app.nav.pois)
+        poi = app.nav.pois[near["id"]]
+        near["distance_m"] = 10.0
+        sess.nav_state["nearest_pois"].sort(key=lambda p: p["distance_m"])
+        self.assertIn(poi.name, app._help_fix(sess)["place"])
+        was = poi.private
+        poi.private = True
+        try:
+            self.assertNotIn(poi.name, app._help_fix(sess)["place"])
+        finally:
+            poi.private = was
+
+    def test_public_form_has_no_position(self):
+        self._fix()
+        self.send(from_fix=True)
+        frame = app.hub.help_frame(ended=list(app.hub.help.values()))
+        self.assertEqual(set(frame["entries"][0]), {
+            "id", "caller_id", "caller", "kind", "details", "place", "poi_id", "system",
+            "shard", "fix_age_s", "responders", "age_s", "expires_s", "can_extend",
+            "closed", "close_reason", "closed_age_s"})
+        x = app.hub.sessions["1"].pos[0]
+        self.assertNotIn(str(int(x)), json.dumps(frame))
+
+    def test_mute_is_saved(self):
+        self.assertEqual(self.client.put("/api/me", json={"help_muted": True}).status_code, 200)
+        self.assertTrue(self.client.get("/api/me").json()["help_muted"])
+        self.client.put("/api/me", json={"help_muted": False})
+        self.assertFalse(self.client.get("/api/me").json()["help_muted"])
+
+    def test_sending_is_rate_limited_but_closing_is_not(self):
+        c = self.send()
+        app._rate_hits[("help", "1")] = [time.monotonic()] * app._RATE_LIMITS["help"][0]
+        self.assertEqual(self.client.post("/api/help", json={
+            "kind": "fuel", "place": "Daymar"}).status_code, 429)
+        self.assertEqual(self.post(c, "close", reason="cancelled").status_code, 200)
+
+    def test_watcher_token_and_strangers_get_nothing(self):
+        self.assertFalse(any(p.startswith("/api/help") for p in app._WATCHER_PATHS))
+        self.assertFalse(any(p.startswith("/api/help") for _, p in app._PUBLIC_EXACT))
+
+
 class WarningBoardTests(unittest.TestCase):
     """Backlog #24 — the pirate danger board: post (point/lane), same-danger
     supersede, community confirm/refresh, close permissions, age-off prune,
