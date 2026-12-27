@@ -1,6 +1,7 @@
 # Call for help (#52)
 
-**Status:** 📐 design 2026-12-27, not built. The idea, and building it before
+**Status:** 🔨 slice 1 (board) built 2026-12-27; slices 2 (Discord) and 3
+(navigate) are not. The idea, and building it before
 the overlay, are agreed. The four open questions were settled the same day (see
 [Settled](#settled-2026-12-27)). Anything still marked **(proposed)** is a
 default open to change.
@@ -171,7 +172,7 @@ tells the responder why.
 | `GET /api/help/{id}` | one call, open or recently closed, public form |
 | `PATCH /api/help/{id}` | edit the details (caller only) |
 | `POST /api/help/{id}/move` | move the call to my latest fix (caller only) |
-| `POST /api/help/{id}/respond` | toggle On my way |
+| `POST /api/help/{id}/respond` | On my way, or not any more: `{"on": true}` or `false`, so a double tap can't undo itself |
 | `POST /api/help/{id}/navigate` | make it my destination (responders only) |
 | `POST /api/help/{id}/extend` | still need help (caller only) |
 | `POST /api/help/{id}/close` | resolved or cancelled (caller or admin) |
@@ -196,6 +197,22 @@ fix; a call on a rotating body stays put over time.
 
 1 and 2 are useful together. 3 is what makes it better than a Discord message,
 so it should follow straight after.
+
+### Slice 1 as built
+
+- **No position is stored yet.** A call carries the place in words, filled in
+  from the last fix, and the fix's age. Following the caller to a new fix, and
+  "Move your call here?", come with the position in slice 3, so the composer
+  says only that exact coordinates aren't sent.
+- **The filled-in place skips the caller's private POIs**, or a call would name
+  one to the whole org.
+- **The button is one header pill**, `#help-link`: "Help" in the navigator and
+  on phones, and a count everywhere while calls are open.
+- **Responders are told why a call ended** by a notice in the banner. The `help`
+  frame carries `ended` next to the board.
+- **No type is preselected**, because a wrong one sends the wrong ship.
+- **Sign-in return** covers every `#/` route, not only calls. It lives in the
+  tab, so it can't follow a member whose phone finishes sign-in in another app.
 
 ## Left out
 

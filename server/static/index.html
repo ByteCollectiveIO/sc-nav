@@ -1772,6 +1772,61 @@
   .warn-intel:hover { background: var(--accent-wash); }
   .warn-err { font-size: 12px; color: var(--bad); }
 
+  /* ---- call for help (#52) ---- */
+  #help-link { color: var(--bad); font-size: 13px; text-decoration: none; white-space: nowrap;
+    border: 1px solid var(--bad); border-radius: 14px; padding: 4px 10px; display: none; }
+  #help-link:hover { background: var(--bad-wash); }
+  /* Always there while calls are open; otherwise only where you'd need to send
+     one: in the navigator, and on a phone. */
+  #help-link.open, #help-link.in-nav { display: inline-flex; align-items: center; }
+  #help-link[hidden] { display: none; }
+  .help-banner { display: grid; gap: 8px; }
+  .help-banner[hidden] { display: none; }
+  .help-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px;
+    background: var(--bad-wash); border: 1px solid var(--bad); border-radius: 8px; }
+  .help-row.note { background: var(--panel); border-color: var(--border); }
+  .help-row-main { flex: 1 1 300px; min-width: 0; font-size: 14px; }
+  .help-row-main a { color: var(--text); }
+  .help-row-sub { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .help-row-details { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; margin-top: 2px; font-size: 13px; overflow-wrap: anywhere; }
+  .help-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .help-actions button, .help-actions .help-open { min-height: 36px; }
+  .help-open { display: inline-flex; align-items: center; color: var(--accent); font-size: 13px; }
+  .help-go { background: var(--accent); color: var(--ink-on-accent); border-color: var(--accent); }
+  .help-go:hover { filter: brightness(1.08); }
+  .help-actions button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+  .help-err { color: var(--bad); font-size: 12px; flex-basis: 100%; }
+  .help-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
+  .help-kinds button { padding: 9px 10px; min-height: 44px; text-align: left; }
+  .help-kinds small { display: block; font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .help-kinds button.active small { color: var(--ink-on-accent); }
+  .help-form { display: grid; gap: 12px; }
+  .help-form .warn-fields .on-field-grow { flex: 1 1 260px; }
+  .help-hint { font-size: 12px; color: var(--dim); }
+  .help-hint.warn { color: var(--warn); }
+  .help-hint.bad { color: var(--bad); }
+  .help-list { display: grid; gap: 12px; }
+  .help-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+  .help-card.mine { border-color: var(--accent); }
+  .help-card-h { font-size: 16px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+  .help-card-h a { color: var(--text); }
+  .help-where { font-size: 15px; margin-top: 6px; overflow-wrap: anywhere; }
+  .help-meta { color: var(--dim); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+  .help-details { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 12px 0 0;
+    max-width: 68ch; }
+  .help-who { margin-top: 12px; font-size: 13px; }
+  .help-ask { margin-top: 12px; font-size: 13px; color: var(--warn); }
+  .help-card .help-actions { margin-top: 12px; }
+  .help-edit { margin-top: 16px; display: grid; gap: 6px; }
+  .help-edit textarea { width: 100%; }
+  .help-back { font-size: 13px; color: var(--accent); }
+  @media (max-width: 700px) {
+    #help-link { display: inline-flex; align-items: center; min-height: 36px; }
+    .help-actions { width: 100%; }
+    .help-actions .help-go { flex: 1 1 auto; min-height: 44px; }
+  }
+
   /* resource forecast */
   .fc-row { display: grid; grid-template-columns: 170px 1fr 46px 56px;
     gap: 10px; align-items: center; padding: 3px 0; font-size: 13px; }
@@ -4936,6 +4991,7 @@
   <div id="conn" role="status" aria-live="polite" title="Connecting to server…" aria-label="Connecting to server"></div>
   <div id="online" title="players online in the app" hidden></div>
   <div id="app-title" hidden></div>
+  <a id="help-link" href="#/help" hidden></a>
   <div class="header-right">
     <div id="where">waiting for /showlocation&hellip;</div>
     <a id="back-toggle" href="#/nav" hidden></a>
@@ -4963,6 +5019,8 @@
 </header>
 
 <main>
+  <section id="help-banner" class="help-banner" aria-label="Calls for help" hidden></section>
+  <div id="help-live" class="sr-only" role="status" aria-live="polite"></div>
   <div id="launcher-view" class="launcher" hidden>
     <div id="motd-banner" class="motd-banner" hidden role="status">
       <span class="motd-icon" aria-hidden="true">📢</span>
@@ -5576,6 +5634,16 @@
             channel, but won't light up your phone.
           </div>
           <span class="muted" id="profile-noping-status" role="status" aria-live="polite"
+                style="font-size:12px; display:block; margin-top:4px;"></span>
+          <label style="display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; cursor:pointer;">
+            <input type="checkbox" id="profile-helpmute">
+            Hide the call for help banner
+          </label>
+          <div class="muted" style="font-size:12px; margin-top:2px;">
+            The number of open calls stays in the header. You still see your own call and any
+            you're on your way to.
+          </div>
+          <span class="muted" id="profile-helpmute-status" role="status" aria-live="polite"
                 style="font-size:12px; display:block; margin-top:4px;"></span>
           <div style="margin-top:14px;">
             <label style="font-size:13px; display:block; margin-bottom:4px;">Usually on</label>
@@ -7339,6 +7407,56 @@
       and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC.</p>
   </div><!-- /pirates-view -->
 
+  <div id="help-view" hidden>
+    <div id="help-one" hidden></div>
+    <div id="help-all">
+      <div class="panel">
+        <h2>CALL FOR HELP</h2>
+        <div class="help-form">
+          <div class="help-hint warn" id="help-replace" hidden></div>
+          <div class="help-kinds" id="help-kind" role="group" aria-label="What do you need?">
+            <button type="button" data-kind="medical" aria-pressed="false">🚑 Medical<small>hurt or down</small></button>
+            <button type="button" data-kind="combat" aria-pressed="false">⚔ Combat<small>under attack</small></button>
+            <button type="button" data-kind="fuel" aria-pressed="false">⛽ Fuel<small>needs a refuelling ship</small></button>
+            <button type="button" data-kind="stranded" aria-pressed="false">🧍 Stranded<small>needs a ride</small></button>
+            <button type="button" data-kind="other" aria-pressed="false">✋ Other<small>say what in the details</small></button>
+          </div>
+          <div>
+            <div class="warn-fields">
+              <label class="on-field on-field-grow">Where are you?
+                <span class="poi-pick"><input id="help-place" class="ti" type="text" maxlength="160"
+                  autocomplete="off" placeholder="pick a POI, or type where"></span></label>
+              <label class="on-field">System
+                <select id="help-system" class="ti"><option value="">Not sure</option>
+                  <option>Stanton</option><option>Pyro</option><option>Nyx</option></select></label>
+              <label class="on-field">Shard
+                <input id="help-shard" class="ti" type="text" maxlength="120" autocomplete="off"
+                  placeholder="optional"></label>
+            </div>
+            <div class="help-hint" id="help-fix" style="margin-top:6px;"></div>
+          </div>
+          <div>
+            <label class="on-field on-field-grow" for="help-details">Details</label>
+            <textarea id="help-details" class="ti warn-note-in" rows="3" maxlength="500"
+              aria-describedby="help-details-count"
+              placeholder="Watch out for the anti-air turrets on the way to me."></textarea>
+            <div class="warn-note-count muted" id="help-details-count">0 / 500</div>
+          </div>
+          <div class="help-hint">The whole org sees your call and everything you write in it.
+            Your exact coordinates aren't sent.</div>
+          <div class="warn-post-row">
+            <button id="help-send" type="button" class="help-go">Send call</button>
+            <span class="help-hint" id="help-send-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:14px;">
+        <h2>OPEN CALLS</h2>
+        <div id="help-body" class="help-list"></div>
+      </div>
+    </div>
+  </div><!-- /help-view -->
+
   <div id="halo-view" hidden>
     <!-- Prospector masthead (#38): the app's three jobs as tabs — plan a drop
          (DROP), work the rocks live (FIELD), browse the org's map (ATLAS).
@@ -7923,7 +8041,9 @@
         user ID, username, and avatar.</li>
       <li><b>In-game data you provide.</b> Your Star Citizen handle, the in-game position and
         coordinates your watcher captures from <code>/showlocation</code>, sightings of POIs
-        and resources you record, and the hauling routes, runs, and rewards you plan or log.</li>
+        and resources you record, and the hauling routes, runs, and rewards you plan or log.
+        A call for help stores its type, your details, and the place, system and shard you
+        send. Your organization can see it, and it's deleted 30 days after it closes.</li>
       <li><b>Organization data.</b> Which organization you belong to and your role within it.</li>
       <li><b>Technical data.</b> Basic request and connection information (such as IP address
         and timestamps) used for security and to operate the Service.</li>
@@ -11107,6 +11227,322 @@ async function loadWarnings() {
   renderWarnBoard(); renderWarnBadge();
 }
 
+// ---------- call for help (#52) ----------
+// The server pushes the whole board as `help` ({entries, ended}); GET /api/help
+// adds where my last fix puts me. Nothing here has coordinates: the board goes
+// to every tab. One render path (renderHelp) draws header link, banner and page.
+const HELP_KIND = { medical: "🚑 Medical", combat: "⚔ Combat", fuel: "⛽ Fuel",
+  stranded: "🧍 Stranded", other: "✋ Other" };
+const HELP_ENDED = { resolved: "resolved", cancelled: "cancelled", expired: "ran out of time",
+  replaced: "replaced by a newer call", removed: "closed" };
+const HELP_ASK_S = 300;             // mirrors app.HELP_ASK_S
+let helpCalls = [];
+let helpAt = Date.now();            // when helpCalls arrived: its ages count on from here
+let helpSeen = null;                // ids already announced; null until the first frame
+let helpNotices = [];               // [{id, html}]: a call I was part of ended
+let helpErrs = {};                  // call id -> message shown on its card
+let helpOne = null;                 // the #/help/<id> call when it isn't on the board
+let helpLoadFailed = false;
+let helpKind = null;                // composer: no default, a wrong type sends the wrong ship
+let helpFix = null;                 // {place, system, shard, age_s} + at
+let helpPlaceMine = false;          // the caller changed the pre-filled place
+let helpFixTimer = null;
+const helpClosing = new Set();      // calls I ended from this tab: no notice to myself
+const HELP_DISMISS_KEY = "scHelpDismissed";
+function helpDismissed() {
+  try { const v = JSON.parse(localStorage.getItem(HELP_DISMISS_KEY)); return Array.isArray(v) ? v : []; }
+  catch { return []; }
+}
+function helpAge(s) { return s + (Date.now() - helpAt) / 1000; }
+function helpLeft(c) { return Math.max(0, c.expires_s - (Date.now() - helpAt) / 1000); }
+function helpMine(c) { return c.caller_id === myId; }
+function helpComing(c) { return c.responders.some(u => u.id === myId); }
+function helpRouteId() { const m = /^#\/help\/(\d+)$/.exec(location.hash); return m ? +m[1] : null; }
+function helpWho(c) {
+  const n = c.responders.map(u => u.id === myId ? "you" : u.name);
+  return n.length ? `On the way: ${n.map(x => `<b>${esc(x)}</b>`).join(", ")}` : "Nobody is on the way yet.";
+}
+function helpWhere(c) {
+  // "…, Daymar · Stanton"; skip the system when the place already says it
+  return c.place + (c.system && !c.place.toLowerCase().includes(c.system.toLowerCase()) ? ` · ${c.system}` : "");
+}
+function onHelpFrame(msg) {
+  helpCalls = msg.entries || []; helpAt = Date.now(); helpLoadFailed = false;
+  for (const c of msg.ended || []) {
+    const rid = helpRouteId();
+    if (rid === c.id) helpOne = { ...c, at: Date.now() };
+    const mine = helpMine(c);
+    if (helpClosing.has(c.id) || (mine && c.close_reason === "replaced") || !(mine || helpComing(c))) continue;
+    const next = c.close_reason === "replaced" && helpCalls.find(x => x.caller_id === c.caller_id);
+    helpNotices.push({ id: c.id, html: mine
+      ? `<b>Your call for help has ended.</b> ${c.close_reason === "expired"
+          ? "It ran out of time. Send a new one if you still need help." : `It was ${esc(HELP_ENDED[c.close_reason] || "closed")}.`}`
+      : `<b>${esc(c.caller)}'s call has ended:</b> ${esc(HELP_ENDED[c.close_reason] || "closed")}.` +
+        (next ? ` <a href="#/help/${next.id}">See the new call</a>` : "") });
+  }
+  const fresh = helpSeen ? helpCalls.filter(c => !helpSeen.has(c.id) && !helpMine(c)) : [];
+  helpSeen = new Set(helpCalls.map(c => c.id));
+  if (fresh.length && !(currentMe && currentMe.help_muted))
+    $("help-live").textContent = fresh.map(c => `Call for help from ${c.caller}: ${c.kind}, ${helpWhere(c)}.`).join(" ");
+  renderHelp();
+  const rid = helpRouteId();
+  if (rid && !helpCalls.some(c => c.id === rid) && !(helpOne && helpOne.id === rid)) loadHelpOne(rid);
+}
+// Replace a container's HTML only when it changed, keeping keyboard focus and a
+// half-typed edit: frames and the minute tick must not disturb either.
+function helpSetHtml(el, html) {
+  if (el._html === html) return;
+  const a = el.contains(document.activeElement) ? document.activeElement : null;
+  const act = a && a.dataset.helpAct, id = a && a.dataset.id;
+  const ta = el.querySelector("textarea");
+  const draft = ta && ta.value !== ta.defaultValue
+    ? { id: ta.dataset.id, v: ta.value } : null;
+  const caret = ta && a === ta ? [ta.selectionStart, ta.selectionEnd] : null;
+  el.innerHTML = html; el._html = html;
+  const nt = el.querySelector("textarea");
+  if (nt && draft && nt.dataset.id === draft.id) nt.value = draft.v;
+  if (nt && caret) { nt.focus(); nt.setSelectionRange(caret[0], caret[1]); }
+  else if (act) {
+    const b = el.querySelector(`[data-help-act="${act}"][data-id="${id}"]`) || el.querySelector(`[data-help-act][data-id="${id}"]`);
+    if (b) b.focus();
+  }
+}
+function helpBtn(act, c, label, cls = "") {
+  return `<button type="button" class="${cls}" data-help-act="${act}" data-id="${c.id}">${label}</button>`;
+}
+function helpAskText(c) {
+  const min = Math.max(1, Math.ceil(helpLeft(c) / 60));
+  return c.can_extend ? `Still need help? Your call ends in ${min} min.`
+    : `Your call ends in ${min} min. It has reached the two-hour limit, so send a new one if you still need help.`;
+}
+function helpActions(c, where) {
+  const err = helpErrs[c.id] ? `<span class="help-err" role="alert">${esc(helpErrs[c.id])}</span>` : "";
+  const open = where === "one" ? "" : `<a class="help-open" href="#/help/${c.id}">Details</a>`;
+  if (helpMine(c)) {
+    const ask = helpLeft(c) <= HELP_ASK_S;
+    return `<div class="help-actions">` +
+      (c.can_extend && (ask || where !== "banner") ? helpBtn("extend", c, "Still need help", ask ? "help-go" : "") : "") +
+      helpBtn("resolved", c, "Resolved") + (where === "banner" ? "" : helpBtn("cancelled", c, "Cancel call")) + open + err + `</div>`;
+  }
+  const admin = currentMe && currentMe.is_admin && where !== "banner" ? helpBtn("resolved", c, "Close call", "danger-btn") : "";
+  return `<div class="help-actions">` + (helpComing(c) ? helpBtn("off", c, "I'm not coming") : helpBtn("on", c, "On my way", "help-go")) +
+    open + admin + (where === "banner" && !helpComing(c)
+      ? `<button type="button" class="motd-dismiss" data-help-act="dismiss" data-id="${c.id}" aria-label="Dismiss this call">✕</button>` : "") +
+    err + `</div>`;
+}
+function helpRow(c) {
+  const mine = helpMine(c);
+  return `<div class="help-row"><div class="help-row-main">` +
+    (mine ? `<b>Your call for help</b> · ${HELP_KIND[c.kind] || esc(c.kind)}`
+      : `<b>${esc(c.caller)} needs help</b> · ${HELP_KIND[c.kind] || esc(c.kind)} · ${esc(helpWhere(c))}`) +
+    (!mine && c.details ? `<div class="help-row-details">${esc(c.details)}</div>` : "") +
+    `<div class="help-row-sub">${helpWho(c)}${mine && helpLeft(c) <= HELP_ASK_S ? ` <span class="help-ask">${helpAskText(c)}</span>` : ""}</div>` +
+    `</div>${helpActions(c, "banner")}</div>`;
+}
+function helpCard(c, one = false) {
+  const mine = helpMine(c), ended = c.closed;
+  const title = `${HELP_KIND[c.kind] || esc(c.kind)} · ${mine ? "your call" : esc(c.caller)}`;
+  const meta = [];
+  if (c.shard) meta.push(`Shard ${esc(c.shard)}`);
+  if (c.fix_age_s != null) meta.push(`Position taken ${fmtSince(helpAge(c.fix_age_s))}${helpAge(c.fix_age_s) < 60 ? "" : " ago"}`);
+  if (!ended) {
+    const sent = helpAge(c.age_s);
+    meta.push(`Sent ${fmtSince(sent)}${sent < 60 ? "" : " ago"}`, `${Math.max(1, Math.ceil(helpLeft(c) / 60))} min left`);
+  }
+  let html = `<article class="help-card${mine ? " mine" : ""}">` +
+    `<h3 class="help-card-h">${one ? title : `<a href="#/help/${c.id}">${title}</a>`}</h3>`;
+  if (ended) {
+    const s = c.closed_age_s + (Date.now() - (c.at || Date.now())) / 1000;
+    html += `<div class="help-ask">This call has ended: ${esc(HELP_ENDED[c.close_reason] || "closed")}, ${fmtSince(s)}${s < 60 ? "" : " ago"}.</div>`;
+  } else if (one) {
+    if (mine && helpLeft(c) <= HELP_ASK_S) html += `<div class="help-ask">${helpAskText(c)}</div>`;
+    html += helpActions(c, "one");
+  }
+  html += `<div class="help-where">${esc(helpWhere(c))}</div>` + (meta.length ? `<div class="help-meta">${meta.join(" · ")}</div>` : "");
+  if (c.details && !(one && mine && !ended)) html += `<p class="help-details">${esc(c.details)}</p>`;
+  if (!ended) html += `<div class="help-who">${helpWho(c)}</div>`;
+  if (one && mine && !ended)
+    html += `<div class="help-edit"><label for="help-edit-in">Details</label>` +
+      `<textarea id="help-edit-in" class="ti" rows="4" maxlength="500" data-id="${c.id}">\n${esc(c.details)}</textarea>` +
+      `<div class="help-actions">${helpBtn("save", c, "Save details")}</div></div>`;
+  if (!one) html += helpActions(c, "list");
+  return html + `</article>`;
+}
+function renderHelp() {
+  const link = $("help-link"), n = helpCalls.length;
+  link.classList.toggle("open", n > 0);
+  // Short on purpose: a longer pill wraps the header onto a second line.
+  link.textContent = n ? `🆘 ${n} call${n === 1 ? "" : "s"}` : "🆘 Help";
+  link.title = n ? `${n} open call${n === 1 ? "" : "s"} for help` : "Call for help";
+  link.setAttribute("aria-label", link.title);
+  const onPage = !$("help-view").hidden, bar = $("help-banner");
+  let rows = "";
+  if (currentMe) {
+    rows = helpNotices.map(x => `<div class="help-row note"><div class="help-row-main">${x.html}</div>` +
+      `<button type="button" class="motd-dismiss" data-help-act="notice" data-id="${x.id}" aria-label="Dismiss">✕</button></div>`).join("");
+    if (!onPage) {
+      const gone = helpDismissed(), muted = !!currentMe.help_muted;
+      const show = helpCalls.filter(c => helpMine(c) || helpComing(c) || (!muted && !gone.includes(c.id)));
+      show.sort((a, b) => (helpMine(b) - helpMine(a)) || (helpComing(b) - helpComing(a)));
+      rows += show.slice(0, 3).map(helpRow).join("");
+      if (show.length > 3) rows += `<a class="help-open" href="#/help">${show.length - 3} more open call${show.length === 4 ? "" : "s"} →</a>`;
+    }
+  }
+  bar.hidden = !rows;
+  helpSetHtml(bar, rows);
+  if (onPage) renderHelpPage();
+}
+function renderHelpPage() {
+  const rid = helpRouteId();
+  $("help-one").hidden = !rid; $("help-all").hidden = !!rid;
+  if (rid) {
+    const c = helpCalls.find(x => x.id === rid) || (helpOne && helpOne.id === rid ? helpOne : null);
+    helpSetHtml($("help-one"), (c && c.caller ? helpCard(c, true)
+      : `<p class="muted">${c && c.missing ? "There's no call here. It may have been deleted."
+          : c && c.failed ? "Couldn't load this call. Check your connection and reload." : "Loading…"}</p>`) +
+      `<p><a class="help-back" href="#/help">All open calls</a></p>`);
+    return;
+  }
+  helpSetHtml($("help-body"), helpCalls.length ? helpCalls.map(c => helpCard(c)).join("")
+    : `<div class="muted">${helpLoadFailed ? "Couldn't load the calls. Check your connection and reload." : "No open calls right now."}</div>`);
+  const own = helpCalls.find(helpMine);
+  $("help-replace").hidden = !own;
+  if (own) $("help-replace").textContent = "You already have an open call. A new one replaces it. To change the details, open your call instead.";
+  renderHelpFix();
+}
+function renderHelpFix() {
+  const el = $("help-fix");
+  if (!helpFix) { el.className = "help-hint"; el.textContent = "No position yet. Run /showlocation in game with the watcher on, or type where you are."; return; }
+  const age = helpFix.age_s + (Date.now() - helpFix.at) / 1000;
+  const when = age < 60 ? "just now" : `${fmtSince(age)} ago`;
+  if (helpPlaceMine) {
+    el.className = "help-hint";
+    helpSetHtml(el, `<button type="button" data-help-act="usefix" data-id="0">Use my last position</button> ${esc(helpFix.place)}, ${when}`);
+    return;
+  }
+  el.className = "help-hint" + (age > 600 ? " warn" : "");
+  helpSetHtml(el, `From your last /showlocation, ${when}.${age > 600 ? " Run it again if you've moved." : ""}`);
+}
+function applyHelpFix() {
+  if (!helpFix) return;
+  const pl = $("help-place"), sys = $("help-system");
+  pl.value = helpFix.place; pl.dataset.poiId = ""; pl.parentElement.classList.remove("picked");
+  if (helpFix.system) {
+    if (![...sys.options].some(o => o.value === helpFix.system)) sys.add(new Option(helpFix.system, helpFix.system));
+    sys.value = helpFix.system;
+  }
+  $("help-shard").value = helpFix.shard || "";
+  helpPlaceMine = false;
+}
+function setHelpKind(k) {
+  helpKind = k;
+  $("help-kind").querySelectorAll("button").forEach(b => {
+    b.classList.toggle("active", b.dataset.kind === k);
+    b.setAttribute("aria-pressed", b.dataset.kind === k ? "true" : "false");
+  });
+}
+function updateHelpCount() {
+  const n = $("help-details").value.length, el = $("help-details-count");
+  el.textContent = `${n} / 500`; el.classList.toggle("near", n >= 450);
+}
+async function loadHelp() {
+  const wrap = $("help-place").parentElement;
+  if (!wrap.querySelector(".poi-drop")) {
+    attachPoiPicker(wrap, (p) => { helpPlaceMine = true; if (p && p.system) $("help-system").value = p.system; renderHelpFix(); });
+    $("help-kind").querySelectorAll("button").forEach(b => b.onclick = () => setHelpKind(b.dataset.kind));
+    $("help-details").oninput = updateHelpCount;
+    $("help-send").onclick = sendHelp;
+  }
+  const rid = helpRouteId();
+  if (rid) { if (!helpCalls.some(c => c.id === rid)) loadHelpOne(rid); return; }
+  try {
+    const r = await fetch("/api/help");
+    if (!r.ok) throw 0;
+    const d = await r.json();
+    helpCalls = d.entries || []; helpAt = Date.now(); helpLoadFailed = false;
+    helpFix = d.fix ? { ...d.fix, at: Date.now() } : null;
+    if (!helpPlaceMine) applyHelpFix();
+  } catch { helpLoadFailed = true; }
+  renderHelp();
+}
+async function loadHelpOne(id) {
+  let got;
+  try {
+    const r = await fetch(`/api/help/${id}`);
+    got = r.status === 404 ? { id, missing: true } : r.ok ? { ...(await r.json()), at: Date.now() } : { id, failed: true };
+  } catch { got = { id, failed: true }; }
+  if (helpRouteId() !== id) return;
+  helpOne = got; renderHelp();
+}
+// A new fix while the composer is open and untouched: fill the new place in.
+function helpFixSoon() {
+  if ($("help-view").hidden || helpRouteId()) return;
+  clearTimeout(helpFixTimer); helpFixTimer = setTimeout(() => { if (!$("help-view").hidden) loadHelp(); }, 400);
+}
+async function sendHelp() {
+  const st = $("help-send-status"), btn = $("help-send"), pl = $("help-place");
+  const say = (t, bad) => { st.textContent = t; st.className = "help-hint" + (bad ? " bad" : ""); };
+  if (!helpKind) { say("Pick what you need first.", true); $("help-kind").querySelector("button").focus(); return; }
+  if (!pl.value.trim()) { say("Say where you are first.", true); pl.focus(); return; }
+  const own = helpCalls.find(helpMine);
+  if (own && own.responders.length && !await confirmDialog(
+    `${own.responders.map(u => u.name).join(", ")} ${own.responders.length === 1 ? "is" : "are"} on the way to your open call. A new call replaces it, and they'll be told.`,
+    { title: "Replace your call?", confirmLabel: "Send new call", safe: true })) return;
+  btn.disabled = true; say("Sending…");
+  try {
+    const r = await fetch("/api/help", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: helpKind, details: $("help-details").value, place: pl.value,
+        poi_id: pl.dataset.poiId ? +pl.dataset.poiId : null, system: $("help-system").value || null,
+        shard: $("help-shard").value || null, from_fix: !!helpFix && !helpPlaceMine }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { say(typeof d.detail === "string" ? d.detail : "Couldn't send your call. Try again.", true); return; }
+    $("help-details").value = ""; updateHelpCount(); setHelpKind(null); helpPlaceMine = false; say("");
+    helpOne = { ...d, at: Date.now() };
+    location.hash = `#/help/${d.id}`;
+  } catch { say("Couldn't send your call. Check your connection and try again.", true); }
+  finally { btn.disabled = false; }
+}
+async function helpPost(id, path, body, method = "POST") {
+  delete helpErrs[id];
+  let msg = null;
+  try {
+    const r = await fetch(`/api/help/${id}${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    if (!r.ok) { const d = await r.json().catch(() => ({})); msg = typeof d.detail === "string" ? d.detail : "That didn't work. Try again."; }
+  } catch { msg = "Couldn't reach the server. Try again."; }
+  if (msg) {
+    helpErrs[id] = msg; renderHelp();
+    setTimeout(() => { if (helpErrs[id] === msg) { delete helpErrs[id]; renderHelp(); } }, 6000);
+  }
+  return !msg;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest && e.target.closest("[data-help-act]");
+  // Busy is a flag, not `disabled`: disabling the focused button drops keyboard
+  // focus before the re-render can carry it over.
+  if (!b || b.getAttribute("aria-disabled") === "true") return;
+  const act = b.dataset.helpAct, id = +b.dataset.id;
+  if (act === "usefix") { applyHelpFix(); renderHelpFix(); return; }
+  if (act === "notice") { helpNotices = helpNotices.filter(x => x.id !== id); renderHelp(); return; }
+  if (act === "dismiss") {
+    try { localStorage.setItem(HELP_DISMISS_KEY, JSON.stringify([...helpDismissed(), id].slice(-50))); } catch {}
+    renderHelp(); return;
+  }
+  if (act === "cancelled" && !await confirmDialog("Anyone on their way will be told it's off.",
+    { title: "Cancel your call?", confirmLabel: "Cancel call", cancelLabel: "Keep it open", danger: true })) return;
+  b.setAttribute("aria-disabled", "true");
+  if (act === "on" || act === "off") await helpPost(id, "/respond", { on: act === "on" });
+  else if (act === "extend") await helpPost(id, "/extend");
+  else if (act === "resolved" || act === "cancelled") {
+    helpClosing.add(id);
+    if (!await helpPost(id, "/close", { reason: act })) helpClosing.delete(id);
+  } else if (act === "save") {
+    const ta = $("help-edit-in"), sent = ta.value;
+    if (await helpPost(id, "", { details: sent }, "PATCH")) { b.textContent = "Saved"; setTimeout(() => { if (b.isConnected) b.textContent = "Save details"; }, 2000); }
+  }
+  if (b.isConnected) b.removeAttribute("aria-disabled");
+});
+setInterval(() => { if (helpCalls.length || !$("help-view").hidden) renderHelp(); }, 15000);
+
 // ---------- websocket ----------
 let ws = null;
 let datasetRefreshTimer = null;
@@ -11118,7 +11554,7 @@ function connect() {
     $("online").classList.remove("off"); renderSetupConn(); };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === "state") { if (msg.data) render(msg.data); renderCapture(msg.capture); resolveHaloSurveyArm(msg.capture); renderSetupConn();
+    if (msg.type === "state") { if (msg.data) render(msg.data); renderCapture(msg.capture); resolveHaloSurveyArm(msg.capture); renderSetupConn(); helpFixSoon();
       if (!$("halo-view").hidden) { refreshHaloAfterSoon(); haloFieldNudge(msg.data); } }   // live post-drop verdict (#31) + FIELD nudge dot (#38)
     else if (msg.type === "roster") {
       presence.clear();
@@ -11156,6 +11592,8 @@ function connect() {
       warnLoadFailed = false;   // a live board supersedes any earlier seed failure
       renderWarnBoard(); renderWarnBadge();
       maybeTradeRerouteNudge();   // nudge a live trade run if the new danger hits its route
+    } else if (msg.type === "help") {
+      onHelpFrame(msg);
     }
   };
   ws.onclose = () => { const c = $("conn"); c.classList.remove("ok");
@@ -11837,6 +12275,27 @@ async function renderProfilePanel() {
       } catch {
         np.checked = !np.checked;   // revert the visual on failure
         st.textContent = "Couldn't save — try again.";
+      }
+    };
+  }
+  const hm = $("profile-helpmute");
+  if (hm && !hm.dataset.wired) {
+    hm.dataset.wired = "1";
+    hm.checked = !!(currentMe && currentMe.help_muted);
+    hm.onchange = async () => {
+      const st = $("profile-helpmute-status");
+      st.textContent = "Saving…";
+      try {
+        const r = await fetch("/api/me", { method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ help_muted: hm.checked }) });
+        if (!r.ok) throw 0;
+        if (currentMe) currentMe.help_muted = hm.checked;
+        st.textContent = hm.checked ? "Saved. The banner is hidden." : "Saved. The banner is back on.";
+        renderHelp();
+      } catch {
+        hm.checked = !hm.checked;
+        st.textContent = "Couldn't save. Try again.";
       }
     };
   }
@@ -29649,7 +30108,7 @@ const APP_TITLE = { "#/nav": "Resource Navigator", "#/route": "Cargo Planner",
   "#/inventory": "Resource Manager", "#/blueprints": "Resource Manager",
   "#/market": "Org Marketplace",
   "#/online": "Who's Online", "#/lfg": "Group Finder", "#/pirates": "Danger Board",
-  "#/intel": "Org Intel" };
+  "#/intel": "Org Intel", "#/help": "Call for Help" };
 // Returning-user accelerator: if you've opened an app before, the launcher offers a
 // one-click jump back into it (persisted across sessions, unlike the in-session lastApp).
 function renderLauncherResume() {
@@ -29755,6 +30214,9 @@ function applyView() {
   const online = h === "#/online" && authed;
   const lfg = h === "#/lfg" && authed;   // Group Finder — its own app (LFG board)
   const pirates = h === "#/pirates" && authed;   // Danger Board — pirate warning board (#24)
+  // Call for help (#52): #/help = the board + composer, #/help/<id> = one call.
+  // Not an app tile; the header link, the banner and Discord lead here.
+  const help = /^#\/help(\/\d+)?$/.test(h) && authed;
   const settings = (h === "#/settings" || h.startsWith("#/settings/")) && authed;
   const setup = h === "#/setup" && authed;
   // Org Intel: two halves, the section picked by the sub-route. Bare #/intel
@@ -29772,11 +30234,11 @@ function applyView() {
   const legal = terms || privacy;
   // Home/launcher = signed in with no (recognized) sub-route selected.
   const launcher = authed && !nav && !route && !trade && !halo && !events && !ops && !resourceMgr && !market && !online
-    && !lfg && !pirates && !settings && !setup && !intel && !legal;
+    && !lfg && !pirates && !help && !settings && !setup && !intel && !legal;
   // Normalize sub-routes (#/events/123, #/goals/new, #/inventory, #/intel/market) to
   // their app root for the header indicator and the "remember last app" jump.
   const appHash = events ? "#/events" : ops ? "#/ops" : resourceMgr ? "#/goals" : market ? "#/market"
-    : intel ? "#/intel" : halo ? "#/halo" : h;
+    : intel ? "#/intel" : halo ? "#/halo" : help ? "#/help" : h;
 
   // The sign-in gate covers everything for anonymous users, except a legal page.
   $("login-gate").hidden = authed || legal;
@@ -29802,6 +30264,11 @@ function applyView() {
   if (lfg) loadLfg();         // seed the board + composer; WS keeps the board live
   $("pirates-view").hidden = !pirates;
   if (pirates) loadWarnings();   // seed the danger board + composer; WS keeps it live
+  $("help-view").hidden = !help;
+  if (help) loadHelp();
+  $("help-link").hidden = !authed;
+  $("help-link").classList.toggle("in-nav", nav);
+  renderHelp();   // the banner steps aside on the help pages
   $("settings-view").hidden = !settings;
   $("setup-view").hidden = !setup;
   if (setup) renderSetupConn();   // reflect current watcher state on entry
@@ -29829,7 +30296,7 @@ function applyView() {
   const appTitle = authed ? APP_TITLE[appHash] : null;
   $("app-title").hidden = !appTitle;
   $("app-title").textContent = appTitle || "";
-  $("where").hidden = launcher || route || trade || halo || events || ops || resourceMgr || market || online || lfg || pirates || intel || legal;   // location readout is the navigator's
+  $("where").hidden = launcher || route || trade || halo || events || ops || resourceMgr || market || online || lfg || pirates || help || intel || legal;   // location readout is the navigator's
   $("back-toggle").hidden = !authed || launcher || nav || route || trade || halo || events || ops || resourceMgr || market || lfg || pirates || intel || legal;
   $("back-toggle").setAttribute("href", lastApp);
   $("back-toggle").textContent = "← " + (APP_LABEL[lastApp] || "Home");
@@ -37170,9 +37637,34 @@ function init() {
   }).catch(() => {});
 }
 
+// A link into the app (a call for help from Discord, say) opened while signed
+// out: OAuth comes back to a bare "/", so the route is kept in this tab across
+// the round trip and restored once. Only our own "#/…" routes, and only fresh.
+const SIGNIN_ROUTE_KEY = "scSignInRoute";
+document.addEventListener("click", (e) => {
+  if (!e.target.closest || !e.target.closest('a[href="/auth/login"]')) return;
+  const h = location.hash;
+  try {
+    if (/^#\/[\w\-/.?=&%:]+$/.test(h) && h !== "#/terms" && h !== "#/privacy")
+      sessionStorage.setItem(SIGNIN_ROUTE_KEY, JSON.stringify({ h, t: Date.now() }));
+    else sessionStorage.removeItem(SIGNIN_ROUTE_KEY);
+  } catch {}
+});
+function restoreSignInRoute() {
+  try {
+    const raw = sessionStorage.getItem(SIGNIN_ROUTE_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(SIGNIN_ROUTE_KEY);
+    const { h, t } = JSON.parse(raw);
+    if (location.hash.length > 2 || Date.now() - t > 15 * 60e3) return;
+    if (typeof h === "string" && /^#\/[\w\-/.?=&%:]+$/.test(h)) history.replaceState(null, "", h);
+  } catch {}
+}
+
 async function boot() {
   let me = null;
   try { const r = await fetch("/api/me"); if (r.ok) me = await r.json(); } catch {}
+  if (me) restoreSignInRoute();
   // renderAccount → applyView picks gate vs app; the splash goes either way so
   // a render error can't leave a member staring at "Loading…" forever.
   try { renderAccount(me); } finally { $("boot-splash").remove(); }
