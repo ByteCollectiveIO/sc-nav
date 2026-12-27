@@ -1806,6 +1806,12 @@
   .help-hint { font-size: 12px; color: var(--dim); }
   .help-hint.warn { color: var(--warn); }
   .help-hint.bad { color: var(--bad); }
+  #help-all { display: grid; gap: 14px; }
+  #help-all[hidden] { display: none; }
+  #help-all > * { min-width: 0; }
+  .help-shard { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 8px;
+    white-space: nowrap; border: 1px solid var(--warn); color: var(--warn); }
+  .help-shard.same { border-color: var(--good); color: var(--good); }
   .help-list { display: grid; gap: 12px; }
   .help-card { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
   .help-card.mine { border-color: var(--accent); }
@@ -7410,7 +7416,7 @@
   <div id="help-view" hidden>
     <div id="help-one" hidden></div>
     <div id="help-all">
-      <div class="panel">
+      <div class="panel" id="help-form-panel">
         <h2>CALL FOR HELP</h2>
         <div class="help-form">
           <div class="help-hint warn" id="help-replace" hidden></div>
@@ -7429,11 +7435,9 @@
               <label class="on-field">System
                 <select id="help-system" class="ti"><option value="">Not sure</option>
                   <option>Stanton</option><option>Pyro</option><option>Nyx</option></select></label>
-              <label class="on-field">Shard
-                <input id="help-shard" class="ti" type="text" maxlength="120" autocomplete="off"
-                  placeholder="optional"></label>
             </div>
             <div class="help-hint" id="help-fix" style="margin-top:6px;"></div>
+            <div class="help-hint" id="help-shard" style="margin-top:6px;"></div>
           </div>
           <div>
             <label class="on-field on-field-grow" for="help-details">Details</label>
@@ -7442,15 +7446,15 @@
               placeholder="Watch out for the anti-air turrets on the way to me."></textarea>
             <div class="warn-note-count muted" id="help-details-count">0 / 500</div>
           </div>
-          <div class="help-hint">The whole org sees your call and everything you write in it.
-            Your exact coordinates aren't sent.</div>
+          <div class="help-hint">The whole org sees your call, your shard and everything you
+            write in it. Your exact coordinates aren't sent.</div>
           <div class="warn-post-row">
             <button id="help-send" type="button" class="help-go">Send call</button>
             <span class="help-hint" id="help-send-status" role="status" aria-live="polite"></span>
           </div>
         </div>
       </div>
-      <div class="panel" style="margin-top:14px;">
+      <div class="panel" id="help-open-panel">
         <h2>OPEN CALLS</h2>
         <div id="help-body" class="help-list"></div>
       </div>
@@ -11244,9 +11248,11 @@ let helpErrs = {};                  // call id -> message shown on its card
 let helpOne = null;                 // the #/help/<id> call when it isn't on the board
 let helpLoadFailed = false;
 let helpKind = null;                // composer: no default, a wrong type sends the wrong ship
-let helpFix = null;                 // {place, system, shard, age_s} + at
+let helpFix = null;                 // {place, system, age_s} + at
 let helpPlaceMine = false;          // the caller changed the pre-filled place
 let helpFixTimer = null;
+let helpShardAt = 0;                // when my watcher last reported my shard
+let helpShard = null;               // {id, same: [names]}: mine, from GET /api/help
 const helpClosing = new Set();      // calls I ended from this tab: no notice to myself
 const HELP_DISMISS_KEY = "scHelpDismissed";
 function helpDismissed() {
@@ -11258,9 +11264,33 @@ function helpLeft(c) { return Math.max(0, c.expires_s - (Date.now() - helpAt) / 
 function helpMine(c) { return c.caller_id === myId; }
 function helpComing(c) { return c.responders.some(u => u.id === myId); }
 function helpRouteId() { const m = /^#\/help\/(\d+)$/.exec(location.hash); return m ? +m[1] : null; }
+// My shard against a call's: "same" | "different" | null when either is unknown.
+// currentShard is sticky, so it only counts while my watcher keeps reporting.
+function helpMyMatch(c) {
+  if (c.closed || helpMine(c) || !c.shard || !currentShard || Date.now() - helpShardAt > 300e3) return null;
+  return c.shard === currentShard ? "same" : "different";
+}
+function helpShardTag(match, text) {
+  return match ? ` <span class="help-shard${match === "same" ? " same" : ""}">${text}</span>` : "";
+}
+function helpMyTag(c) {
+  const m = helpMyMatch(c);
+  return helpShardTag(m, m === "same" ? "Same shard as you" : "Different shard");
+}
 function helpWho(c) {
-  const n = c.responders.map(u => u.id === myId ? "you" : u.name);
-  return n.length ? `On the way: ${n.map(x => `<b>${esc(x)}</b>`).join(", ")}` : "Nobody is on the way yet.";
+  const n = c.responders.map(u => `<b>${esc(u.id === myId ? "you" : u.name)}</b>` +
+    helpShardTag(u.id === myId ? null : u.shard, u.shard === "same" ? "same shard" : "different shard"));
+  return n.length ? `On the way: ${n.join(", ")}` : "Nobody is on the way yet.";
+}
+function helpNames(a) {
+  return a.length > 6 ? `${a.slice(0, 6).join(", ")} and ${a.length - 6} more`
+    : a.length > 1 ? `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}` : a[0] || "";
+}
+// Who else is on my shard, in words. Members who hide themselves aren't counted.
+function helpSameText() {
+  const a = (helpShard && helpShard.same) || [];
+  return a.length ? `${a.length} member${a.length === 1 ? "" : "s"} on your shard: ${helpNames(a)}.`
+    : "Nobody else we know of is on your shard.";
 }
 function helpWhere(c) {
   // "…, Daymar · Stanton"; skip the system when the place already says it
@@ -11285,6 +11315,7 @@ function onHelpFrame(msg) {
   if (fresh.length && !(currentMe && currentMe.help_muted))
     $("help-live").textContent = fresh.map(c => `Call for help from ${c.caller}: ${c.kind}, ${helpWhere(c)}.`).join(" ");
   renderHelp();
+  if (helpCalls.some(helpMine) && !$("help-view").hidden) helpFixSoon();   // the names behind my shard count
   const rid = helpRouteId();
   if (rid && !helpCalls.some(c => c.id === rid) && !(helpOne && helpOne.id === rid)) loadHelpOne(rid);
 }
@@ -11334,7 +11365,7 @@ function helpRow(c) {
   const mine = helpMine(c);
   return `<div class="help-row"><div class="help-row-main">` +
     (mine ? `<b>Your call for help</b> · ${HELP_KIND[c.kind] || esc(c.kind)}`
-      : `<b>${esc(c.caller)} needs help</b> · ${HELP_KIND[c.kind] || esc(c.kind)} · ${esc(helpWhere(c))}`) +
+      : `<b>${esc(c.caller)} needs help</b> · ${HELP_KIND[c.kind] || esc(c.kind)} · ${esc(helpWhere(c))}${helpMyTag(c)}`) +
     (!mine && c.details ? `<div class="help-row-details">${esc(c.details)}</div>` : "") +
     `<div class="help-row-sub">${helpWho(c)}${mine && helpLeft(c) <= HELP_ASK_S ? ` <span class="help-ask">${helpAskText(c)}</span>` : ""}</div>` +
     `</div>${helpActions(c, "banner")}</div>`;
@@ -11343,7 +11374,7 @@ function helpCard(c, one = false) {
   const mine = helpMine(c), ended = c.closed;
   const title = `${HELP_KIND[c.kind] || esc(c.kind)} · ${mine ? "your call" : esc(c.caller)}`;
   const meta = [];
-  if (c.shard) meta.push(`Shard ${esc(c.shard)}`);
+  if (one) meta.push(c.shard ? `Shard ${esc(c.shard)}` : "Shard unknown");
   if (c.fix_age_s != null) meta.push(`Position taken ${fmtSince(helpAge(c.fix_age_s))}${helpAge(c.fix_age_s) < 60 ? "" : " ago"}`);
   if (!ended) {
     const sent = helpAge(c.age_s);
@@ -11358,9 +11389,13 @@ function helpCard(c, one = false) {
     if (mine && helpLeft(c) <= HELP_ASK_S) html += `<div class="help-ask">${helpAskText(c)}</div>`;
     html += helpActions(c, "one");
   }
-  html += `<div class="help-where">${esc(helpWhere(c))}</div>` + (meta.length ? `<div class="help-meta">${meta.join(" · ")}</div>` : "");
+  html += `<div class="help-where">${esc(helpWhere(c))}${helpMyTag(c)}</div>` + (meta.length ? `<div class="help-meta">${meta.join(" · ")}</div>` : "");
   if (c.details && !(one && mine && !ended)) html += `<p class="help-details">${esc(c.details)}</p>`;
+  if (one && helpMyMatch(c) === "different")
+    html += `<div class="help-meta">You're on another shard, so you won't find them there yet. Party up with them first.</div>`;
   if (!ended) html += `<div class="help-who">${helpWho(c)}</div>`;
+  if (!ended && c.shard) html += `<div class="help-meta">${mine && helpShard ? esc(helpSameText())
+    : c.same_shard ? `${c.same_shard} member${c.same_shard === 1 ? "" : "s"} on the caller's shard.` : ""}</div>`;
   if (one && mine && !ended)
     html += `<div class="help-edit"><label for="help-edit-in">Details</label>` +
       `<textarea id="help-edit-in" class="ti" rows="4" maxlength="500" data-id="${c.id}">\n${esc(c.details)}</textarea>` +
@@ -11370,6 +11405,7 @@ function helpCard(c, one = false) {
 }
 function renderHelp() {
   const link = $("help-link"), n = helpCalls.length;
+  link.hidden = !currentMe || !$("help-view").hidden;   // you're already there
   link.classList.toggle("open", n > 0);
   // Short on purpose: a longer pill wraps the header onto a second line.
   link.textContent = n ? `🆘 ${n} call${n === 1 ? "" : "s"}` : "🆘 Help";
@@ -11403,12 +11439,20 @@ function renderHelpPage() {
       `<p><a class="help-back" href="#/help">All open calls</a></p>`);
     return;
   }
-  helpSetHtml($("help-body"), helpCalls.length ? helpCalls.map(c => helpCard(c)).join("")
+  helpSetHtml($("help-body"), helpCalls.length ? [...helpCalls].sort((a, b) => helpMine(b) - helpMine(a)).map(c => helpCard(c)).join("")
     : `<div class="muted">${helpLoadFailed ? "Couldn't load the calls. Check your connection and reload." : "No open calls right now."}</div>`);
   const own = helpCalls.find(helpMine);
+  // My open call is what I came for: put the list above the form. Moved in the
+  // DOM (not with CSS order) so keyboard order matches what's on screen.
+  const list = $("help-open-panel"), form = $("help-form-panel");
+  if (own && form.nextElementSibling === list) $("help-all").insertBefore(list, form);
+  else if (!own && list.nextElementSibling === form) $("help-all").append(list);
   $("help-replace").hidden = !own;
   if (own) $("help-replace").textContent = "You already have an open call. A new one replaces it. To change the details, open your call instead.";
   renderHelpFix();
+  $("help-shard").textContent = helpShard && helpShard.id
+    ? `Shard found by your watcher. ${helpSameText()}`
+    : "Shard unknown: your watcher hasn't reported one in the last 5 minutes. You can still send your call.";
 }
 function renderHelpFix() {
   const el = $("help-fix");
@@ -11431,7 +11475,6 @@ function applyHelpFix() {
     if (![...sys.options].some(o => o.value === helpFix.system)) sys.add(new Option(helpFix.system, helpFix.system));
     sys.value = helpFix.system;
   }
-  $("help-shard").value = helpFix.shard || "";
   helpPlaceMine = false;
 }
 function setHelpKind(k) {
@@ -11454,13 +11497,16 @@ async function loadHelp() {
     $("help-send").onclick = sendHelp;
   }
   const rid = helpRouteId();
-  if (rid) { if (!helpCalls.some(c => c.id === rid)) loadHelpOne(rid); return; }
+  if (rid && !helpCalls.some(c => c.id === rid)) loadHelpOne(rid);
+  // One call's page needs this only for the caller: the names on their shard.
+  if (rid && !helpCalls.some(c => c.id === rid && helpMine(c))) return;
   try {
     const r = await fetch("/api/help");
     if (!r.ok) throw 0;
     const d = await r.json();
     helpCalls = d.entries || []; helpAt = Date.now(); helpLoadFailed = false;
     helpFix = d.fix ? { ...d.fix, at: Date.now() } : null;
+    helpShard = d.shard || null;
     if (!helpPlaceMine) applyHelpFix();
   } catch { helpLoadFailed = true; }
   renderHelp();
@@ -11476,7 +11522,7 @@ async function loadHelpOne(id) {
 }
 // A new fix while the composer is open and untouched: fill the new place in.
 function helpFixSoon() {
-  if ($("help-view").hidden || helpRouteId()) return;
+  if ($("help-view").hidden) return;
   clearTimeout(helpFixTimer); helpFixTimer = setTimeout(() => { if (!$("help-view").hidden) loadHelp(); }, 400);
 }
 async function sendHelp() {
@@ -11493,7 +11539,7 @@ async function sendHelp() {
     const r = await fetch("/api/help", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind: helpKind, details: $("help-details").value, place: pl.value,
         poi_id: pl.dataset.poiId ? +pl.dataset.poiId : null, system: $("help-system").value || null,
-        shard: $("help-shard").value || null, from_fix: !!helpFix && !helpPlaceMine }) });
+        from_fix: !!helpFix && !helpPlaceMine }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { say(typeof d.detail === "string" ? d.detail : "Couldn't send your call. Try again.", true); return; }
     $("help-details").value = ""; updateHelpCount(); setHelpKind(null); helpPlaceMine = false; say("");
@@ -11554,7 +11600,9 @@ function connect() {
     $("online").classList.remove("off"); renderSetupConn(); };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    if (msg.type === "state") { if (msg.data) render(msg.data); renderCapture(msg.capture); resolveHaloSurveyArm(msg.capture); renderSetupConn(); helpFixSoon();
+    if (msg.type === "state") { if (msg.data) render(msg.data); helpShardAt = msg.shard_age_s == null ? 0 : Date.now() - msg.shard_age_s * 1000;
+      renderCapture(msg.capture); resolveHaloSurveyArm(msg.capture); renderSetupConn(); helpFixSoon();
+      if (helpCalls.length) renderHelp();   // my shard may have changed: same / different
       if (!$("halo-view").hidden) { refreshHaloAfterSoon(); haloFieldNudge(msg.data); } }   // live post-drop verdict (#31) + FIELD nudge dot (#38)
     else if (msg.type === "roster") {
       presence.clear();
@@ -30266,7 +30314,6 @@ function applyView() {
   if (pirates) loadWarnings();   // seed the danger board + composer; WS keeps it live
   $("help-view").hidden = !help;
   if (help) loadHelp();
-  $("help-link").hidden = !authed;
   $("help-link").classList.toggle("in-nav", nav);
   renderHelp();   // the banner steps aside on the help pages
   $("settings-view").hidden = !settings;

@@ -21,9 +21,10 @@ that way: CIG's SDK licence (§5) bars pooling telemetry across players.
 
 ## The flow
 
-1. **Call.** Pick a type, add details in your own words, send. Place, system
-   and shard are filled in from the last fix, with its age shown, and can be
-   edited. With no fix, the caller types a place or picks a POI.
+1. **Call.** Pick a type, add details in your own words, send. Place and system
+   are filled in from the last fix, with its age shown, and can be edited. With
+   no fix, the caller types a place or picks a POI. The shard comes from the
+   watcher and is never typed.
 2. **Respond.** One tap on **On my way**. No approval step: everyone here is an
    org member. The list of responders is visible to all, so eight people don't
    answer one call. Tapping again withdraws.
@@ -197,6 +198,25 @@ fix; a call on a rotating body stays put over time.
 
 1 and 2 are useful together. 3 is what makes it better than a Discord message,
 so it should follow straight after.
+
+### Shard matching, as built (2026-12-27, after the first test on dev)
+
+Members don't know their shard, so nothing asks for it. It comes from the
+watcher (`Game.log`), and it decides whether a responder can help right away.
+
+- **Fresh or unknown.** A shard counts for 5 minutes after the watcher last sent
+  it (`HELP_SHARD_FRESH_S`; it re-sends every 60 seconds). Unknown is said as
+  unknown, never as "different". The call goes out either way.
+- **An open call follows the caller to a new shard**, and picks one up if the
+  watcher starts late. If the watcher goes quiet, the call keeps the last one.
+- **Everyone else** sees *Same shard as you* or *Different shard*, worked out in
+  their own browser.
+- **The caller** sees who else is on their shard, by name, on the form and on
+  their call. The board everyone gets carries only the count.
+- **Responders** are tagged same or different next to their name.
+- **Members who don't share their location, or appear offline,** are never
+  counted, named or tagged for others.
+- **Slice 2:** the Discord post says "2 members on the same shard", with no names.
 
 ### Slice 1 as built
 

@@ -1417,9 +1417,10 @@ class CallForHelpTests(unittest.TestCase):
         return self.client.post(f"/api/help/{call['id']}/{path}", json=body)
 
     def test_send_and_read(self):
+        # A typed shard (an old tab) is ignored: only the watcher knows it.
         c = self.send(system="Stanton", shard="eu-1")
         self.assertEqual((c["kind"], c["place"], c["details"], c["system"], c["shard"]),
-                         ("medical", "Daymar", "AA turrets to the north", "Stanton", "eu-1"))
+                         ("medical", "Daymar", "AA turrets to the north", "Stanton", None))
         self.assertAlmostEqual(c["expires_s"], app.HELP_LIFE_S, delta=5)
         self.assertIsNone(c["fix_age_s"])
         self.assertEqual([e["id"] for e in self.client.get("/api/help").json()["entries"]], [c["id"]])
@@ -1529,21 +1530,102 @@ class CallForHelpTests(unittest.TestCase):
         row = db.help_get(theirs["id"])
         self.assertEqual((row["responders"], row["restarted"]), ([], []))
 
-    def _fix(self):
+    def _fix(self, shard="eu-9"):
         cont = next(c for c in app.nav.containers.values() if c.is_body and c.name == "Daymar")
         x, y, z = cont.pos
         r = self.client.post("/api/position", json={
-            "x": x + cont.body_radius + 50, "y": y, "z": z, "shard": "eu-9"})
+            "x": x + cont.body_radius + 50, "y": y, "z": z, "shard": shard})
         self.assertEqual(r.status_code, 200, r.text)
 
     def test_prefill_comes_from_the_fix_and_has_no_coordinates(self):
         self._fix()
         fix = self.client.get("/api/help").json()["fix"]
-        self.assertEqual(set(fix), {"place", "system", "shard", "age_s"})
+        self.assertEqual(set(fix), {"place", "system", "age_s"})
         self.assertIn("Daymar", fix["place"])
-        self.assertEqual((fix["system"], fix["shard"]), ("Stanton", "eu-9"))
+        self.assertEqual(fix["system"], "Stanton")
         self.assertIsNotNone(self.send(from_fix=True)["fix_age_s"])
         self.assertIsNone(self.send(from_fix=False)["fix_age_s"])
+
+    def _me(self):
+        return self.client.get("/api/help").json()["shard"]
+
+    def _on_shard(self, uid, shard):
+        was = dict(self._who)
+        self.as_(uid)
+        self._fix(shard)
+        self._who.update(was)
+
+    def test_shard_comes_from_the_watcher_while_it_is_fresh(self):
+        self._fix()
+        self.assertEqual(self._me()["id"], "eu-9")
+        self.assertEqual(self.send()["shard"], "eu-9")
+        app.hub.sessions["1"].shard_t -= app.HELP_SHARD_FRESH_S + 1
+        app.hub.help.clear()
+        self.assertIsNone(self._me()["id"])
+        self.assertIsNone(self.send()["shard"])
+
+    def test_open_call_follows_the_callers_shard_but_not_into_silence(self):
+        c = self.send()
+        self._fix("eu-9")                    # the watcher came up after the call
+        self.assertEqual(app.hub.help[c["id"]]["shard"], "eu-9")
+        self._on_shard("2", "eu-5")          # someone else's shard is not the call's
+        self.assertEqual(app.hub.help[c["id"]]["shard"], "eu-9")
+        self._fix("eu-7")
+        self.assertEqual(db.help_get(c["id"])["shard"], "eu-7")
+        app.hub.sessions["1"].shard_t -= app.HELP_SHARD_FRESH_S + 1
+        self.assertEqual(self.client.get("/api/help").json()["entries"][0]["shard"], "eu-7")
+
+    def test_same_shard_members_are_counted_and_named_only_to_the_caller(self):
+        self._fix()
+        self._on_shard("2", "eu-9")
+        self._on_shard("3", "eu-5")
+        c = self.send()
+        self.assertEqual(c["same_shard"], 1)
+        self.assertEqual(self._me()["same"], [app._resolve_member_name("2", None)])
+        self.assertNotIn("same", c)
+
+    def test_responders_carry_their_shard_match(self):
+        self._fix()
+        c = self.send()
+        for uid, shard in (("2", "eu-9"), ("3", "eu-5")):
+            self._on_shard(uid, shard)
+            self.as_(uid)
+            self.post(c, "respond", on=True)
+        app.hub.sessions["4"] = app.Session({"id": "4"})      # no watcher at all
+        self.addCleanup(app.hub.sessions.pop, "4", None)
+        self.as_("4")
+        r = self.post(c, "respond", on=True).json()["responders"]
+        self.assertEqual([u["shard"] for u in r], ["same", "different", None])
+
+    def test_hidden_members_are_not_given_away(self):
+        self._fix()
+        c = self.send()
+        self._on_shard("2", "eu-9")
+        self.as_("2")
+        self.post(c, "respond", on=True)
+
+        def seen():
+            e = self.client.get("/api/help").json()["entries"][0]
+            return e["same_shard"], e["responders"][0]["shard"]
+        self.assertEqual(seen(), (1, "same"))
+        app.hub.sessions["2"].share_presence = False
+        self.assertEqual(seen(), (0, None))
+        app.hub.sessions["2"].share_presence = True
+        db.set_online_prefs("2", "available", None, True)     # appear offline, no tab open
+        self.addCleanup(db.set_online_prefs, "2", "available", None, False)
+        self.assertEqual(seen(), (0, None))
+
+    def test_board_is_resent_when_a_shard_changes_or_goes_quiet(self):
+        app.hub._help_shards = None
+        self._fix()
+        self.send()
+        app.hub.help_shards_changed()
+        self.assertFalse(app.hub.help_shards_changed())
+        self._on_shard("2", "eu-9")
+        self.assertTrue(app.hub.help_shards_changed())
+        self.assertFalse(app.hub.help_shards_changed())
+        app.hub.sessions["2"].shard_t -= app.HELP_SHARD_FRESH_S + 1
+        self.assertTrue(app.hub.help_shards_changed())
 
     def test_prefill_never_names_a_private_poi(self):
         self._fix()
@@ -1566,7 +1648,7 @@ class CallForHelpTests(unittest.TestCase):
         frame = app.hub.help_frame(ended=list(app.hub.help.values()))
         self.assertEqual(set(frame["entries"][0]), {
             "id", "caller_id", "caller", "kind", "details", "place", "poi_id", "system",
-            "shard", "fix_age_s", "responders", "age_s", "expires_s", "can_extend",
+            "shard", "fix_age_s", "responders", "same_shard", "age_s", "expires_s", "can_extend",
             "closed", "close_reason", "closed_age_s"})
         x = app.hub.sessions["1"].pos[0]
         self.assertNotIn(str(int(x)), json.dumps(frame))

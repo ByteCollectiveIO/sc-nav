@@ -2573,6 +2573,7 @@ HELP_LIFE_S = 1800.0
 HELP_ASK_S = 300.0          # "Still need help?" shows this long before the end
 HELP_MAX_S = 7200.0
 HELP_KEEP_S = 30 * 86400.0  # a closed call's link keeps working this long
+HELP_SHARD_FRESH_S = 300.0  # the watcher re-sends every 60 s; older = not in game any more
 _HELP_DETAILS_MAX = 500
 _HELP_PLACE_MAX = 160
 _HELP_NEAR_M = 100_000.0        # name the nearest POI within this on/near a body
@@ -2647,6 +2648,7 @@ class Session:
         # misleading "no handle yet".
         self.handle_conflict = None
         self.shard = None             # current SC shard id (from the watcher's Game.log)
+        self.shard_t = None           # when the watcher last reported it (heartbeats count)
         self.game_build = None        # running game build (Game.log header), stamped on captures
         self.tracking = False
         self.path = []                # crumbs: {lat, lon, container}
@@ -2899,13 +2901,24 @@ class Session:
             if cur else []
         )
 
+    def live_shard(self) -> str | None:
+        """The shard, if the watcher reported it recently. `shard` itself is sticky
+        and would put yesterday's shard on today's call for help (#52)."""
+        if self.shard and self.shard_t and time.time() - self.shard_t <= HELP_SHARD_FRESH_S:
+            return self.shard
+        return None
+
+    def shard_age(self) -> float | None:
+        return max(0.0, time.time() - self.shard_t) if self.shard_t else None
+
     def state_frame(self) -> str:
         """Serialize this session's live 'state' WS payload. Build it under the
         hub lock, then hand it to `push_frame` to fan out AFTER the lock is
         released — a slow/backpressured tab must never stall other members'
         posts (the same discipline the presence broadcaster uses)."""
         return json.dumps(
-            {"type": "state", "data": self.nav_state, "capture": self.capture_status()}
+            {"type": "state", "data": self.nav_state, "capture": self.capture_status(),
+             "shard_age_s": self.shard_age()}
         )
 
     async def push_frame(self, message: str):
@@ -2953,6 +2966,7 @@ class SessionHub:
         self.warnings: dict[int, dict] = {}
         # Open calls for help (#52): id -> row. Closed ones are only in the DB.
         self.help: dict[int, dict] = {}
+        self._help_shards = None   # last sent who-is-on-which-shard (help_shards_changed)
         self._warning_seq = 0
         # Set when a shared POI/observation changes; flushed off-lock ~1 Hz by the
         # presence broadcaster (see mark_dataset_dirty). Coalesces a burst of
@@ -3510,6 +3524,49 @@ class SessionHub:
         return [self._end_help(c, "expired") for c in list(self.help.values())
                 if now >= c["expires"]]
 
+    def follow_help_shard(self, sess: Session) -> None:
+        """The caller's watcher reported a shard: their open call follows it. A
+        watcher that goes quiet leaves the call's last shard alone (the caller may
+        have crashed, and that is still where they were)."""
+        for c in self.help.values():
+            if c["caller"] == sess.user["id"] and c["shard"] != sess.shard:
+                c["shard"] = sess.shard
+                db.help_update(c)
+
+    def _shard_shown(self, uid: str) -> str | None:
+        """A member's live shard, if others may see it: not when they turned off
+        location sharing or appear offline."""
+        sess = self.sessions.get(uid)
+        shard = sess.live_shard() if sess else None
+        if shard is None or not sess.share_presence:
+            return None
+        rec = self.online.get(uid)
+        hidden = (not rec["visible"] if rec is not None
+                  else bool((db.get_member(uid) or {}).get("appear_offline")))
+        return None if hidden else shard
+
+    def same_shard(self, shard: str | None, but: str) -> list[str]:
+        """Members (ids) others may see on `shard`, without `but`."""
+        if not shard:
+            return []
+        return [uid for uid, s in list(self.sessions.items())
+                if uid != but and s.shard == shard and self._shard_shown(uid) == shard]
+
+    def _shard_match(self, call: dict, uid: str) -> str | None:
+        """same | different | None (can't tell, or theirs to keep private)."""
+        shard = self._shard_shown(uid) if call["shard"] else None
+        return None if shard is None else "same" if shard == call["shard"] else "different"
+
+    def help_shards_changed(self) -> bool:
+        """Has anything the board says about shards changed since it was last sent?
+        Polled by the broadcaster, so a member going quiet counts too."""
+        now = [(c["id"], c["shard"], len(self.same_shard(c["shard"], c["caller"])),
+                [self._shard_match(c, u) for u in c["responders"]])
+               for c in self.help.values()]
+        changed = self._help_shards is not None and now != self._help_shards
+        self._help_shards = now
+        return changed
+
     def _public_help(self, c: dict) -> dict:
         """Wire form for one call. Goes to EVERY tab, so it must never carry a
         position; that belongs in the responder's own session frame."""
@@ -3520,8 +3577,11 @@ class SessionHub:
             "kind": c["kind"], "details": c["details"], "place": c["place"],
             "poi_id": c["poi_id"], "system": c["system"], "shard": c["shard"],
             "fix_age_s": max(0.0, now - c["fix_t"]) if c["fix_t"] else None,
-            "responders": [{"id": u, "name": _resolve_member_name(u, None)}
+            "responders": [{"id": u, "name": _resolve_member_name(u, None),
+                            "shard": None if c["closed"] else self._shard_match(c, u)}
                            for u in c["responders"]],
+            # A count, not names: only the caller gets those (GET /api/help).
+            "same_shard": 0 if c["closed"] else len(self.same_shard(c["shard"], c["caller"])),
             "age_s": max(0.0, now - c["created"]),
             "expires_s": max(0.0, c["expires"] - now),
             # False once the clock already runs to the two-hour end.
@@ -3722,6 +3782,7 @@ async def presence_broadcaster():
                 lfg_changed = hub.prune_lfg(now)
                 warnings_changed = hub.prune_warnings(now)
                 help_ended = hub.prune_help(now)
+                help_moved = hub.help_shards_changed()
                 if upserts:
                     frames.append({"type": "presence", "op": "upsert", "users": upserts})
                 for uid in removes:
@@ -3733,7 +3794,7 @@ async def presence_broadcaster():
                     frames.append({"type": "lfg", "entries": hub.lfg_board()})
                 if warnings_changed:
                     frames.append({"type": "warnings", "entries": hub.warnings_board()})
-                if help_ended:
+                if help_ended or help_moved:
                     frames.append(hub.help_frame(help_ended))
                 # Coalesced shared-dataset refresh (see mark_dataset_dirty): pick up
                 # the OPEN-tab sessions to recompute, but do the CPU + WS work below,
@@ -4174,6 +4235,8 @@ async def post_position(body: PositionIn, user: dict = Depends(require_user)):
             sess.pos, sess.t = new_pos, now
         if body.shard:
             sess.shard = body.shard.strip() or None
+            sess.shard_t = now
+            hub.follow_help_shard(sess)
         # Sticky like the shard: a fix without it (an older watcher, or the
         # instant before the header is read) keeps the last known build.
         if body.game_build:
@@ -18890,7 +18953,7 @@ class HelpIn(BaseModel):
     place: str = Field(min_length=1, max_length=_HELP_PLACE_MAX)
     poi_id: int | None = None         # set when the caller picked a POI
     system: str | None = Field(default=None, max_length=_NAME_MAX)
-    shard: str | None = Field(default=None, max_length=_NAME_MAX)
+    # No shard: members don't know theirs. The watcher does (Session.live_shard).
     # The place is still the one we filled in from the last fix, so its age means
     # something. False once the caller typed their own.
     from_fix: bool = False
@@ -18936,7 +18999,17 @@ def _help_fix(sess: Session) -> dict | None:
         if near["name"] != where:
             place += f", {where}"
     return {"place": place[:_HELP_PLACE_MAX], "system": ns.get("system"),
-            "shard": sess.shard, "age_s": max(0.0, time.time() - sess.t)}
+            "age_s": max(0.0, time.time() - sess.t)}
+
+
+def _help_shard(sess: Session) -> dict:
+    """The caller's own shard + who else is on it, for the form and their call.
+    Falls back to their open call's shard when their watcher went quiet."""
+    uid = sess.user["id"]
+    live = sess.live_shard()
+    shard = live or next((c["shard"] for c in hub.help.values() if c["caller"] == uid), None)
+    return {"id": live, "same": sorted((_resolve_member_name(u, None)
+                                        for u in hub.same_shard(shard, uid)), key=str.lower)}
 
 
 def _own_help_call(call_id: int, user: dict, *, admin_ok: bool = False) -> dict:
@@ -18951,9 +19024,11 @@ def _own_help_call(call_id: int, user: dict, *, admin_ok: bool = False) -> dict:
 
 @app.get("/api/help")
 async def help_snapshot(user: dict = Depends(require_session)):
-    """Open calls (public form) + where the caller's last fix puts them."""
+    """Open calls (public form) + where the caller's last fix puts them, their
+    shard, and who else is on it."""
     async with hub.lock:
-        return {"entries": hub.help_board(), "fix": _help_fix(hub.get(user))}
+        sess = hub.get(user)
+        return {"entries": hub.help_board(), "fix": _help_fix(sess), "shard": _help_shard(sess)}
 
 
 @app.get("/api/help/{call_id}")
@@ -18982,7 +19057,7 @@ async def create_help(body: HelpIn, user: dict = Depends(require_session)):
             user["id"], body.kind, body.details.strip(), place,
             poi.id if poi else None,
             (poi.system if poi else None) or (body.system or "").strip() or None,
-            (body.shard or "").strip() or None,
+            sess.live_shard(),
             sess.t if body.from_fix and poi is None else None)
         pub = hub._public_help(call)
     await hub.broadcast_help(ended)
@@ -19072,6 +19147,7 @@ async def websocket_endpoint(ws: WebSocket):
                     "type": "state",
                     "data": sess.nav_state,
                     "capture": sess.capture_status(),
+                    "shard_age_s": sess.shard_age(),
                 }
             )
         )
