@@ -22,9 +22,9 @@ overlay shows it. #52 first, then overlay O1 and O2. #54 and #55 slot in
 whenever their logs arrive. #56 comes last, because it needs the overlay app.
 
 ### 52. Call for help 📐 DESIGN (2026-12-27)
-A member sends a call (type, note, place from their last fix), the org sees it
-on the site and in Discord, and a responder taps **On my way** and can navigate
-to the caller. No telemetry. Exact coordinates go to responders only. Three
+A member sends a call (type, details in their own words, place from their last
+fix), the org gets a Discord message and a landing page for it, and a responder
+taps **On my way** and can navigate to the caller. No telemetry. Exact coordinates go to responders only. Three
 slices: board, Discord, navigate. Design: [call-for-help.md](call-for-help.md).
 
 ### 53. Overlay app 📐 DESIGN (2026-12-27)

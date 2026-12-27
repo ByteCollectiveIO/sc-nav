@@ -1,8 +1,9 @@
 # Call for help (#52)
 
 **Status:** 📐 design 2026-12-27, not built. The idea, and building it before
-the overlay, are agreed. Everything marked **(proposed)** is a default open to
-change; the open questions are at the end.
+the overlay, are agreed. The four open questions were settled the same day (see
+[Settled](#settled-2026-12-27)). Anything still marked **(proposed)** is a
+default open to change.
 
 ## What it does
 
@@ -19,9 +20,9 @@ that way: CIG's SDK licence (§5) bars pooling telemetry across players.
 
 ## The flow
 
-1. **Call.** Pick a type, add an optional note, send. Place, system and shard
-   are filled in from the last fix, with its age shown, and can be edited. With
-   no fix, the caller types a place or picks a POI.
+1. **Call.** Pick a type, add details in your own words, send. Place, system
+   and shard are filled in from the last fix, with its age shown, and can be
+   edited. With no fix, the caller types a place or picks a POI.
 2. **Respond.** One tap on **On my way**. No approval step: everyone here is an
    org member. The list of responders is visible to all, so eight people don't
    answer one call. Tapping again withdraws.
@@ -30,12 +31,33 @@ that way: CIG's SDK licence (§5) bars pooling telemetry across players.
 4. **Close.** The caller marks it **Resolved** or **Cancelled**; an admin can
    close any call. Otherwise it expires.
 
-**Types (proposed):** medical · combat · fuel or stranded · other. Mining help
-belongs in Group Finder.
+**Types:** medical · combat · fuel · stranded · other. The type tells a
+responder what to bring: fuel needs a refuelling ship, stranded only a spare
+seat. Mining help belongs in Group Finder.
 
-**Lifetime (proposed):** 15 minutes. At 12 the caller is asked "Still need
-help?", and yes restarts the clock. Only the caller can extend, so a forgotten
-call can't stay up.
+**Details.** A free-text box, for what a type can't say: "watch out for the
+anti-air turrets on the way to me". It is optional, but always visible in the
+composer, with an example as its placeholder. It goes to Discord and the
+landing page word for word, so a responder reads it before setting off.
+
+- Up to 500 characters, line breaks kept (proposed).
+- The caller can edit it while the call is open, and the Discord post is edited
+  to match (proposed). An edit never pings.
+- It is text from a member going to a channel: it can't ping anyone
+  (`allowed_mentions` stays locked to the help role), and `esc()` covers it on
+  the site.
+- The whole org can read it, so if a caller types coordinates there, everyone
+  sees them. The composer says who sees it.
+
+**Lifetime:** 30 minutes, because a rescue takes time to mount. At 25 the caller
+is asked "Still need help?", and yes restarts the clock.
+
+- **On my way** also restarts it (proposed). The caller is in game and will
+  often miss the question, and an expiry would clear the destination of someone
+  already flying. Each member restarts it once per call, so tapping on and off
+  can't hold a call open.
+- Only the caller can extend by hand, and every call ends 2 hours after it was
+  sent (proposed), so a forgotten one can't stay up.
 
 **One open call per member.** Sending another replaces the first and tells its
 responders.
@@ -44,11 +66,11 @@ responders.
 
 | | Whole org | Responders |
 |---|---|---|
-| Type, note, place name, system, shard, fix age | ✅ | ✅ |
+| Type, details, place name, system, shard, fix age | ✅ | ✅ |
 | Exact coordinates | ❌ | ✅ |
 
-The composer says this in one line above the Send button. Sending is the
-consent.
+The composer says this in one line above the Send button, and that new fixes
+update the position until the call closes. Sending is the consent.
 
 **What this does and doesn't protect.** Navigator position sharing is on by
 default, and it already gives every member the exact latitude and longitude of
@@ -57,27 +79,36 @@ hides nothing new. It matters **in space**, where sharing shows nothing, and
 for members who **turned sharing off**. A call never changes the sharing
 setting.
 
-**While the call is open, a new real fix updates its position (proposed)**, so
-responders follow a caller who moves. Heartbeats don't: they resend old
-coordinates and must not make the fix look fresh. Closing the call removes the
-position at once, for responders too.
+**While the call is open, a new real fix updates its position**, so responders
+follow a caller who moves. Heartbeats don't: they resend old coordinates and
+must not make the fix look fresh. Closing the call removes the position at once,
+for responders too.
+
+**Except when the caller has clearly left.** Someone who dies and takes a fix at
+the hospital would drag their responders there. If the new fix is in a different
+system, on a different body or on a different shard, the call keeps its old
+position and asks the caller: "Move your call here?"
 
 ## Getting noticed
 
 People in game aren't looking at the site, so the board alone would fail.
 
-- **Discord:** a new notify category `help`, with its own channel. An admin can
-  set one role to ping, stored as a role ID like the
-  [event role pings](event-role-pings.md), so members opt in by taking the role
-  in Discord. The role must be mentionable, the same limit as event pings.
+- **Discord:** every call posts a message, through a new notify category `help`
+  with its own channel. An admin can set one role to ping, stored as a role ID
+  like the [event role pings](event-role-pings.md), so members opt in by taking
+  the role in Discord. The role must be mentionable, the same limit as event pings.
 - **On the site:** a banner in every app, updated over the WebSocket, with
-  **On my way** on it. Dismissing it is per call, per member.
+  **On my way** on it. Dismissing it is per call, per member. A member can also
+  mute the banner in their profile. Muting leaves a small count of open calls in
+  the header, and never hides your own call or one you are responding to. It is
+  separate from the Discord opt-out, which covers @mentions of you.
 - **To the caller:** the banner shows who is coming.
 - **Overlay:** an alert, once that exists.
 
-The Discord post carries type, place name, system, shard and note, **never
-coordinates**. It links to the call. When the call closes the post is edited to
-say so, as event posts already are.
+The Discord post carries the caller, type, place name, system, shard and the
+details in full, **never coordinates we hold**. It links to the call's landing
+page. When the call closes the post is edited to say so, as event posts already
+are.
 
 **Pings are limited** to one per member per 10 minutes (proposed). A second call
 inside that window still posts, without the ping. Extending never pings.
@@ -89,14 +120,32 @@ No twelfth app tile (proposed):
 - a **Call for help** button in the navigator, and in the site header on
   phones;
 - the org-wide banner;
-- `#/help/<id>` for one call, which is where the Discord link lands.
+- the landing pages below.
+
+**Landing pages.**
+
+- **`#/help/<id>`, one call.** Where the Discord link and the banner go. Type,
+  caller, details, place, system, shard, fix age, time left and who is coming,
+  with **On my way** and **Set as destination** at the top. The caller sees
+  **Resolved**, **Cancel**, **Still need help** and the details editor instead.
+  It must work well on a phone, since that is where a Discord ping is often
+  opened.
+- **`#/help`, all open calls**, newest first, with the composer. The header
+  count and the navigator button go here.
+
+A link to a closed call says how it ended and links to `#/help`, never an error.
+A signed-out member must come back to the call after signing in. That needs
+building: `/auth/login` keeps no return address today, so the `#/help/<id>` part
+of the link is lost. Save the route in `sessionStorage` before sign-in and
+restore it once, accepting only our own `#/` routes.
 
 ## Build notes
 
-**Storage.** Table `help_calls`: id, caller, kind, note, place, poi_id, system,
-shard, position, fix time, responders, created, extended, closed, close reason.
-Open calls load into the hub at startup, like the LFG and danger boards. Closed
-rows keep no position, and are deleted after 30 days (proposed).
+**Storage.** Table `help_calls`: id, caller, kind, details, place, poi_id,
+system, shard, position, fix time, responders, created, expires, closed, close
+reason, Discord message id. Open calls load into the hub at startup, like the
+LFG and danger boards. Closed rows keep no position, and are deleted after 30
+days (proposed).
 
 **The position must be stored in the body's frame**, not as raw system
 coordinates: planets rotate, so a system-frame point drifts off the caller
@@ -119,6 +168,9 @@ tells the responder why.
 |---|---|
 | `GET /api/help` | open calls, public form |
 | `POST /api/help` | send a call |
+| `GET /api/help/{id}` | one call, open or recently closed, public form |
+| `PATCH /api/help/{id}` | edit the details (caller only) |
+| `POST /api/help/{id}/move` | move the call to my latest fix (caller only) |
 | `POST /api/help/{id}/respond` | toggle On my way |
 | `POST /api/help/{id}/navigate` | make it my destination (responders only) |
 | `POST /api/help/{id}/extend` | still need help (caller only) |
@@ -128,14 +180,18 @@ Add a `help` rate-limit bucket. Off-boarding a member closes their call and
 drops them as a responder.
 
 **Tests that matter most:** the public frame and the Discord post never contain
-coordinates; a non-responder can't navigate; withdrawing or closing removes the
-position; a heartbeat doesn't refresh the fix; a call on a rotating body stays
-put over time.
+the stored coordinates; details can't ping anyone; a fix on another body, system
+or shard doesn't move the call until the caller says so; toggling **On my way**
+restarts the clock once, and never past 2 hours; a non-responder can't navigate;
+withdrawing or closing removes the position; a heartbeat doesn't refresh the
+fix; a call on a rotating body stays put over time.
 
 ## Slices
 
-1. **Board:** table, hub, routes, composer, banner, expiry.
-2. **Discord:** category, role ping, cooldown, edit on close.
+1. **Board:** table, hub, routes, composer, landing pages, banner and its mute,
+   expiry.
+2. **Discord:** category, post with details and link, role ping, cooldown, edit
+   on change and close.
 3. **Navigate:** position in the body frame, responder-only target.
 
 1 and 2 are useful together. 3 is what makes it better than a Discord message,
@@ -151,10 +207,12 @@ so it should follow straight after.
 - **Automatic calls on death.** [#55](feature-backlog.md) could *offer* one;
   it must never send one by itself.
 
-## Open questions
+## Settled (2026-12-27)
 
-1. Are those four types right?
-2. Is 15 minutes right, given how long crossing a system takes?
-3. Should a new fix keep updating an open call, or should the position stay
-   where the call was made?
-4. Should a member be able to mute the site banner entirely?
+1. **Types:** fuel and stranded are separate, so there are five.
+2. **Lifetime:** 30 minutes, not 15.
+3. **Moving:** a new fix updates an open call, unless the caller has changed
+   system, body or shard. Then we ask.
+4. **Mute:** members can mute the site banner.
+5. **Reach:** every call gets a Discord message and a landing page.
+6. **Details:** the caller's free text goes to Discord with the call.
