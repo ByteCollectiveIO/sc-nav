@@ -24,6 +24,7 @@ script) that reports the player's in-game position.
   (file mtime ms) on `/api/branding|me|settings` → `orgLogoUrl`. `#boot-splash`
   covers the shell until `boot()` resolves.
 - Watcher: `watcher/` (runs on the player's Windows box; reads Game.log).
+- `overlay-prototype/`: throwaway Electron test of the in-game overlay window (#53 O2, `npm test` / `npm run pack`; its page = `server/hud.html` minus the network section, split at the "getting the data" banner by `lib.js`). Not deployed, not in CI; deleted after the go/no-go. Never read its `node_modules/`, `dist/`.
 - Version: `server/version.py` (SemVer; surfaced at `/api/health` + footer).
 - Tests: `server/test_nav_core.py` + `server/test_app.py`. **Two channels:**
   `main` = trunk — all PRs land here, and OUR server tracks it (it's a staging
