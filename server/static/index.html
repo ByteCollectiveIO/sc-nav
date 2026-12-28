@@ -1779,8 +1779,8 @@
     border: 1px solid var(--bad); border-radius: 14px; padding: 4px 10px; display: none; }
   #help-link:hover { background: var(--bad-wash); }
   /* Always there while calls are open; otherwise only where you'd need to send
-     one: in the navigator, and on a phone. */
-  #help-link.open, #help-link.in-nav { display: inline-flex; align-items: center; }
+     one: in the Out in the 'Verse apps, and on a phone. */
+  #help-link.open, #help-link.in-verse { display: inline-flex; align-items: center; }
   #help-link[hidden] { display: none; }
   .help-banner { display: grid; gap: 8px; }
   .help-banner[hidden] { display: none; }
@@ -30404,7 +30404,8 @@ function applyView() {
   if (pirates) loadWarnings();   // seed the danger board + composer; WS keeps it live
   $("help-view").hidden = !help;
   if (help) loadHelp();
-  $("help-link").classList.toggle("in-nav", nav);
+  // The apps you use while flying (the launcher's Out in the 'Verse group).
+  $("help-link").classList.toggle("in-verse", nav || route || trade || halo);
   renderHelp();   // the banner steps aside on the help pages
   $("settings-view").hidden = !settings;
   $("setup-view").hidden = !setup;
