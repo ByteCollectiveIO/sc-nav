@@ -1,6 +1,7 @@
 # Overlay app (#53)
 
-**Status:** 📐 design 2026-12-27, not built. Agreed: the overlay is a separate
+**Status:** O1 (the `/hud` page) built 2026-12-27, not yet tried in game or in
+SC Overlay; the rest is 📐 design. Agreed: the overlay is a separate
 track from feature work, built in stages, with a go/no-go point after the
 prototype. Everything marked **(proposed)** is open to change.
 
@@ -145,6 +146,28 @@ already works out. Also try it in SC Overlay's "Web Page" widget, which may let
 us test in game before writing an app.
 
 *Useful even if the rest never happens.*
+
+**As built:**
+- **The page** is `server/hud.html`, about 18 KB in one file. Its drawing code
+  takes a payload and never touches the network (a test checks this); only the
+  last few lines, the browser's way of getting data, do.
+- **The payload** comes from `server/hud.py`, version 1. New fields keep the
+  version. Renaming one, or changing what it means, raises it, and an open page
+  then asks to be reloaded. Times are absolute, so ages count on by themselves.
+- **Live updates** use a socket of their own, `/ws/hud`, which carries only this
+  payload. A HUD doesn't put you on the who's-online list, because nobody is
+  sitting there to answer.
+- **Danger on your route** covers this leg and up to six stops ahead, with the
+  planners' hazard sizes. A trip on one body uses the straight line, not a jump.
+- **Alerts** show for a minute, then fade. They come back when something changes:
+  a danger moves onto this leg or gets worse, or someone answers your own call.
+  Members who muted calls for help don't see them here either.
+- **Fix age** turns amber at 45 seconds and red at 2 minutes, like the watcher's
+  overlay. From 2 minutes the distance is greyed out too.
+- **Settings** stay in that browser: each widget when needed, always or never,
+  keep the screen on, and a see-through background for overlay tools.
+- The page refuses to be framed by another site, like the rest of the app. An
+  overlay tool that opens it as a real page works; one that uses a frame won't.
 
 ### O2. Prototype, then decide
 A throwaway Electron window showing navigation only. Fly it on at least one

@@ -27,7 +27,7 @@ fix), the org gets a Discord message and a landing page for it, and a responder
 taps **On my way** and can navigate to the caller. No telemetry. Exact coordinates go to responders only. Three
 slices: board, Discord, navigate. Design: [call-for-help.md](call-for-help.md).
 
-### 53. Overlay app 📐 DESIGN (2026-12-27)
+### 53. Overlay app 🔨 O1 BUILT, REST IN DESIGN (2026-12-27)
 Replace the light and heavy overlays with web widgets, in stages: **O1** a
 `/hud` page for any browser, **O2** a throwaway Electron prototype with a
 go/no-go decision, **O3** the app with the watcher bundled inside, **O4**

@@ -484,6 +484,8 @@
   .cap-result.err { color: var(--warn); }
 
   #dest-card { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #dest-card .hud-link { color: var(--accent); text-decoration: none; font-size: 13px; }
+  #dest-card .hud-link:hover { text-decoration: underline; }
   #dest-name { font-size: 18px; color: var(--warn); }
   #dest-meta { color: var(--dim); font-size: 13px; }
   button { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
@@ -5172,6 +5174,7 @@
       <span id="dest-meta"></span>
       <span id="dest-intel"></span>
       <button id="dest-clear">clear</button>
+      <a class="hud-link" href="/hud" target="_blank" rel="noopener" title="A small page for a second monitor or tablet: your destination, alerts and current run">HUD ↗</a>
     </div>
   </div>
 
@@ -6457,6 +6460,9 @@
         (the whole app in a browser window pinned over the game, live-updating, needs Edge or
         Chrome), or <span class="kbd">N</span> for none. It's off unless you pick one, works in
         borderless/windowed mode, and you can change your mind any launch.</p>
+        <p>Got a second monitor or a tablet? Open <a href="/hud" target="_blank"
+        rel="noopener">the HUD page</a> there instead: your destination, alerts and current run in
+        large type, live. It works with or without an overlay.</p>
         <p>That's all it asks; your token is already built in. It remembers both answers,
         so next time you just double-click and play. Leave the window open (minimized is fine)
         while you play. It's working once it prints
