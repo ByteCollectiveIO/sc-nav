@@ -23,7 +23,11 @@ const HOST_CSS = `
   body { padding: 0; min-height: 0; user-select: none; cursor: default; }
   .wrap { position: fixed; left: 0; top: 0; width: 340px; margin: 0; }
   .strip { margin: 0 0 6px; min-height: 0; padding: 4px 12px; font-size: 13px; }
-  .strip, .w, .note { background: rgb(20 26 35 / .86); border: 1px solid var(--border); border-radius: 8px; }
+  .strip, .w, .note { background: rgb(20 26 35 / var(--back, .85));
+    border: 1px solid rgb(36 48 68 / var(--back, .85)); border-radius: 8px; }
+  /* The outline keeps text readable over a bright planet once the background is faint. */
+  .wrap { opacity: var(--text-fade, 1); text-shadow: 0 0 3px #000, 0 0 2px #000, 0 1px 1px #000; }
+  .moving .wrap { opacity: 1; }
   .note { padding: 10px 12px; }
   .grid { display: block; }
   .dist { font-size: 44px; }
@@ -38,6 +42,11 @@ overlay.on((kind, x) => {
   if (kind === "hud") hudShow(x);
   else if (kind === "conn") hudConn(x);
   else if (kind === "place") { wrap.style.left = x.x + "px"; wrap.style.top = x.y + "px"; }
+  else if (kind === "fade") {
+    root.style.setProperty("--back", x.back / 100); root.style.setProperty("--text-fade", x.text / 100);
+    // Grey text needs the dark panel behind it; without one it goes nearly white.
+    if (x.back <= 50) root.style.setProperty("--dim", "#cdd6e3"); else root.style.removeProperty("--dim");
+  }
   else if (kind === "moving") { moving = x; drag = null; over = false; root.classList.toggle("moving", x); }
 });
 new ResizeObserver(() => overlay.send("height", Math.ceil(wrap.getBoundingClientRect().height))).observe(wrap);
@@ -99,4 +108,8 @@ function demoPayload(version, nowMs) {
     runs: [], help: [], help_open: [], danger: [] };
 }
 
-module.exports = { overlayPage, serverOrigin, signInMayOpen, toPixels, toFraction, demoPayload };
+// Whole percentages the tray menu offers. Text never goes fully invisible: an
+// overlay that is running but can't be seen looks broken (hiding has a hotkey).
+const BACK_STEPS = [100, 85, 70, 50, 30, 15, 0], TEXT_STEPS = [100, 85, 70, 50, 30];
+
+module.exports = { BACK_STEPS, TEXT_STEPS, overlayPage, serverOrigin, signInMayOpen, toPixels, toFraction, demoPayload };

@@ -24,8 +24,8 @@ nothing is injected, no memory is read and no input is sent.
 | Ctrl+Shift+F9 | hide or show the overlay |
 | Ctrl+Shift+F10 | start or stop moving the widget; drag it while this is on |
 
-Everything else is in the icon by the clock: which monitor, window size, GPU
-acceleration, sign in, logs, quit. To remove it, quit, delete the folder, and
+Everything else is in the icon by the clock: how see-through the background and
+the text are, which monitor, window size, GPU acceleration, sign in, logs, quit. To remove it, quit, delete the folder, and
 delete `%APPDATA%\Org Navigator Overlay Prototype`.
 
 ## What to test

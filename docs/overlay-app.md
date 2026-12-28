@@ -191,6 +191,8 @@ folder once the decision is made.
   of page and main process, already proven.
 - **Both window designs are in it**: whole monitor, and widget only. One round of
   testing can answer both.
+- **Background and text fade separately**, picked from the tray menu. A dark
+  outline keeps the text readable with no background. O3 makes this per widget.
 - **No HUD token yet.** Testers sign in with Discord in a window of the app, so
   the server gets no new kind of credential before there is a decision. Demo data
   needs no server or account, so anyone with an AMD card can test.

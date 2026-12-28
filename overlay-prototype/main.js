@@ -14,12 +14,14 @@ const WIDGET_W = 340, HIDE_KEY = "CommandOrControl+Shift+F9", MOVE_KEY = "Comman
 
 // ---------- settings ----------
 const CONFIG = path.join(app.getPath("userData"), "config.json");
-const cfg = { server: "", demo: false, gpu: false, canvas: "monitor", display: null, pos: { x: 0.02, y: 0.3 } };
+const cfg = { server: "", demo: false, gpu: false, canvas: "monitor", display: null, pos: { x: 0.02, y: 0.3 }, back: 85, text: 100 };
 try {
   const c = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
   if (lib.serverOrigin(c.server || "")) cfg.server = lib.serverOrigin(c.server);
   for (const k of ["demo", "gpu"]) if (typeof c[k] === "boolean") cfg[k] = c[k];
   if (["monitor", "widget"].includes(c.canvas)) cfg.canvas = c.canvas;
+  if (lib.BACK_STEPS.includes(c.back)) cfg.back = c.back;
+  if (lib.TEXT_STEPS.includes(c.text)) cfg.text = c.text;
   if (Number.isFinite(c.display)) cfg.display = c.display;
   if (Number.isFinite(c.pos?.x) && Number.isFinite(c.pos?.y)) cfg.pos = { x: c.pos.x, y: c.pos.y };
 } catch {}
@@ -52,6 +54,7 @@ function display() {
   const all = screen.getAllDisplays();
   return all.find((d) => d.id === cfg.display) || screen.getPrimaryDisplay();
 }
+const fade = () => send("fade", { back: cfg.back, text: cfg.text });
 const send = (kind, x) => { if (win && !win.isDestroyed() && ready) win.webContents.send("to-page", kind, x); };
 function place() {
   if (!win || win.isDestroyed()) return;
@@ -106,7 +109,7 @@ ipcMain.on("from-page", (e, kind, x) => {
   }
   if (!win || e.sender !== win.webContents) return;
   if (kind === "ready") {
-    ready = true; place(); send("moving", moving);
+    ready = true; place(); fade(); send("moving", moving);
     if (lastHud) send("hud", lastHud);
     send("conn", conn);
     if (!hidden) win.showInactive();
@@ -217,6 +220,8 @@ function menu() {
     { label: "Move the widget", type: "checkbox", checked: moving, enabled: !hidden, accelerator: MOVE_KEY, registerAccelerator: false, click: () => setMoving(!moving) },
     { type: "separator" },
     { label: "Monitor", submenu: screen.getAllDisplays().map((d, i) => pick(`${i + 1}: ${d.label || "Monitor"} ${d.size.width}×${d.size.height} at ${Math.round(d.scaleFactor * 100)}%`, d.id === display().id, set("display", d.id, () => { place(); menu(); }))) },
+    { label: "Background", submenu: lib.BACK_STEPS.map((n) => pick(n === 100 ? "Solid" : n ? `${n}%` : "None", n === cfg.back, set("back", n, fade))) },
+    { label: "Text", submenu: lib.TEXT_STEPS.map((n) => pick(n === 100 ? "Full strength" : `${n}%`, n === cfg.text, set("text", n, fade))) },
     { label: "Window size", submenu: [
       pick("Whole monitor (test this first)", cfg.canvas === "monitor", set("canvas", "monitor", rebuild)),
       pick("Widget only (the fallback)", cfg.canvas === "widget", set("canvas", "widget", rebuild))] },
