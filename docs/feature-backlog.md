@@ -29,7 +29,7 @@ slices: board, Discord, navigate. Design: [call-for-help.md](call-for-help.md).
 
 ### 53. Overlay app 🔨 O1 BUILT, REST IN DESIGN (2026-12-27)
 Replace the light and heavy overlays with web widgets, in stages: **O1** a
-`/hud` page for any browser, **O2** a throwaway Electron prototype with a
+`/hud` page for any browser, **O2** (built, awaiting flight tests) a throwaway Electron prototype with a
 go/no-go decision, **O3** the app with the watcher bundled inside, **O4**
 position estimates (#56). Until O3 proves itself, the current overlays get bug
 fixes only. Sets the direction over #40.1 and #40.2. Design:

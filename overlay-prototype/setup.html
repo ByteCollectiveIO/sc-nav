@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Overlay prototype</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 22px 26px; background: #0b0e13; color: #d8e1ee; font: 15px/1.5 Consolas, "SF Mono", monospace; }
+  h1 { font-size: 19px; font-weight: 400; margin: 0 0 8px; } p { margin: 0 0 14px; color: #8693a6; }
+  label { display: block; margin-bottom: 6px; }
+  input, button { font: inherit; color: #d8e1ee; background: #1b2330; border: 1px solid #243044; border-radius: 6px; padding: 9px 12px; }
+  input { width: 100%; box-sizing: border-box; margin-bottom: 12px; }
+  button { cursor: pointer; margin-right: 8px; } button:hover { border-color: #4fc3f7; }
+  button.go { background: #4fc3f7; color: #07101a; border-color: #4fc3f7; }
+  :focus-visible { outline: 2px solid #4fc3f7; outline-offset: 2px; }
+  #msg { color: #ffb74d; min-height: 1.5em; margin-top: 12px; }
+</style></head><body>
+<h1>Overlay prototype</h1>
+<p>A test build. It draws one widget over the game and sends nothing about you
+  or your PC anywhere, apart from signing in to your org's server.</p>
+<form id="f"><label for="s">Your org's Navigator address</label>
+  <input id="s" placeholder="https://nav.example.org" spellcheck="false" autocomplete="off">
+  <button class="go">Sign in with Discord</button><button type="button" id="demo">Use demo data</button></form>
+<div id="msg" role="status"></div>
+<p>In game: <b>Ctrl+Shift+F9</b> hides or shows it, <b>Ctrl+Shift+F10</b> lets you drag it.
+  Everything else is in the icon by the clock.</p>
+<script nonce="{{NONCE}}">
+  const $ = (id) => document.getElementById(id);
+  overlay.on((kind, x) => { if (kind === "server") $("s").value = x; if (kind === "msg") $("msg").textContent = x; });
+  $("f").onsubmit = (e) => { e.preventDefault(); $("msg").textContent = ""; overlay.send("setup", { server: $("s").value }); };
+  $("demo").onclick = () => overlay.send("setup", { demo: true });
+  overlay.send("ready");
+</script></body></html>

@@ -1,0 +1,20 @@
+{
+  "name": "org-navigator-overlay-prototype",
+  "productName": "Org Navigator Overlay Prototype",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Throwaway test of an in-game overlay window (docs/overlay-app.md, O2)",
+  "author": "ByteCollective",
+  "main": "main.js",
+  "scripts": {
+    "prep": "node prep.mjs",
+    "test": "node --test",
+    "start": "npm run prep && electron .",
+    "pack": "npm run prep && node pack.mjs"
+  },
+  "devDependencies": {
+    "@electron/fuses": "2.1.3",
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2"
+  }
+}

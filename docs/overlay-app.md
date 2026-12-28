@@ -1,7 +1,8 @@
 # Overlay app (#53)
 
 **Status:** O1 (the `/hud` page) built 2026-12-27, not yet tried in game or in
-SC Overlay; the rest is 📐 design. Agreed: the overlay is a separate
+SC Overlay. The O2 prototype is built and **waiting for its flight tests on
+Windows**; the rest is 📐 design. Agreed: the overlay is a separate
 track from feature work, built in stages, with a go/no-go point after the
 prototype. Everything marked **(proposed)** is open to change.
 
@@ -182,6 +183,23 @@ NVIDIA and one AMD card, with GPU acceleration off and on.
 
 If only the full-screen canvas fails, retry with one window per widget. If that
 fails too, stop: `/hud` stays, and so do today's overlays.
+
+**As built** (`overlay-prototype/`; its README has the test steps). Delete the
+folder once the decision is made.
+- **It draws `server/hud.html` itself**, with the network section cut off when it
+  is built, on a page that is refused all network access. That is the O3 split
+  of page and main process, already proven.
+- **Both window designs are in it**: whole monitor, and widget only. One round of
+  testing can answer both.
+- **No HUD token yet.** Testers sign in with Discord in a window of the app, so
+  the server gets no new kind of credential before there is a decision. Demo data
+  needs no server or account, so anyone with an AMD card can test.
+- **The test log stays on the PC** and records crashes, lost focus, clicks that
+  landed on it, monitor changes, its own load, and whether the GPU is really in
+  use. Frame rates have to come from CapFrameX or PresentMon.
+- **Left for O3:** hold-a-key to interact (Electron can't see a key being
+  released, so moving the widget is a switch here), and finding the game's
+  monitor by itself (it is a tray menu choice here).
 
 ### O3. The app
 - Arrange mode, saved layouts, per-widget fade, size and hotkey.
