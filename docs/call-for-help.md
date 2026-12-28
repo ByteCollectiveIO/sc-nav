@@ -118,7 +118,7 @@ inside that window still posts, without the ping. Extending never pings.
 
 No twelfth app tile (proposed):
 
-- a **Call for help** button in the navigator, and in the site header on
+- a **Call for help** button in the Out in the 'Verse apps, and in the site header on
   phones;
 - the org-wide banner;
 - the landing pages below.
@@ -264,8 +264,10 @@ watcher (`Game.log`), and it decides whether a responder can help right away.
 
 - **The filled-in place skips the caller's private POIs**, or a call would name
   one to the whole org.
-- **The button is one header pill**, `#help-link`: "Help" in the navigator and
-  on phones, and a count everywhere while calls are open.
+- **The button is one header pill**, `#help-link`: "Help" in the apps you use
+  while flying (the launcher's Out in the 'Verse group: Navigator, Cargo Planner,
+  Trade Route Planner, Prospector) and on phones, and a count everywhere while
+  calls are open. It started in the navigator only.
 - **Responders are told why a call ended** by a notice in the banner. The `help`
   frame carries `ended` next to the board.
 - **No type is preselected**, because a wrong one sends the wrong ship.
